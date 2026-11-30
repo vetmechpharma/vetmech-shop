@@ -60,7 +60,7 @@ test("opening corrections require a reason and current revision, rejected and vo
 test("amount parsing rejects fractional paise and invalid payment details",async()=>{
   assert.equal(amountToPaise("0.29"),29);assert.equal(amountToPaise("1000.10"),100010);assert.match(ledgerDateToday(),/^\d{4}-\d{2}-\d{2}$/);
   for(const value of ["0.001","NaN","Infinity","-1","1e6","10000000000"])assert.throws(()=>amountToPaise(value));
-  const{call}=setup();for(const change of [{amount:"0"},{amount:"0.001"},{transaction_date:"2099-01-01"},{transaction_date:"2026-02-30"},{mode:"CASH"},{transaction_id:""}])await assert.rejects(call("POST","/admin/customers/c1/payments",{...payment,...change}),e=>e.status===400);
+  const{call}=setup();for(const change of [{amount:"0"},{amount:"0.001"},{transaction_date:"2099-01-01"},{transaction_date:"2026-02-30"},{mode:"UNSUPPORTED"},{transaction_id:""}])await assert.rejects(call("POST","/admin/customers/c1/payments",{...payment,...change}),e=>e.status===400);
 });
 
 test("demo payment recording works without secure-context Web Crypto",async()=>{

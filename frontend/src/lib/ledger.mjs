@@ -1,4 +1,4 @@
-export const PAYMENT_MODES = [{ value: "GPAY", label: "GPay" }, { value: "UPI", label: "UPI" }, { value: "NET_BANKING", label: "Net banking" }];
+export const PAYMENT_MODES = [{ value: "CASH", label: "Cash" }, { value: "BANK_TRANSFER", label: "Bank transfer" }, { value: "GPAY", label: "GPay" }, { value: "UPI", label: "UPI" }, { value: "NET_BANKING", label: "Net banking" }];
 export function ledgerDateToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
@@ -23,6 +23,21 @@ export function ledgerRows(rows) {
     debit += debit_paise; credit += credit_paise; balance += debit_paise - credit_paise;
     return { ...row, debit_paise, credit_paise, balance_paise: balance };
   });
+  const debits = items.filter(r => r.debit_paise), credits = items.filter(r => r.credit_paise);
+  for (const row of [...debits, ...credits]) {
+    row.remaining_paise = row.debit_paise + row.credit_paise;
+    row.applications = [];
+  }
+  let i = 0, j = 0;
+  while (i < debits.length && j < credits.length) {
+    const d = debits[i], c = credits[j], amount = Math.min(d.remaining_paise, c.remaining_paise);
+    for (const [row, other] of [[d,c], [c,d]]) {
+      row.remaining_paise -= amount;
+      row.applications.push({ reference: other.invoice_number || other.transaction_id || "Opening balance", date: other.transaction_date, amount_paise: amount });
+    }
+    if (!d.remaining_paise) i++;
+    if (!c.remaining_paise) j++;
+  }
   return { items: items.reverse(), summary: { debit_paise: debit, credit_paise: credit, balance_paise: balance,
     outstanding_paise: Math.max(0,balance), advance_paise: Math.max(0,-balance), pending_payments: rows.filter(r=>r.status === "pending").length } };
 }

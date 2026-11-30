@@ -119,7 +119,7 @@ async def test_payment_void_and_rejection_keep_history_without_crediting_twice(c
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [{"amount": "0"}, {"amount": "-1"}, {"amount": "0.001"}, {"amount": "NaN"}, {"amount": "Infinity"}, {"amount": "10000000000"}, {"mode": "CASH"}, {"transaction_id": ""}, {"transaction_date": "2099-01-01"}, {"transaction_date": "2026-02-30"}])
+@pytest.mark.parametrize("change", [{"amount": "0"}, {"amount": "-1"}, {"amount": "0.001"}, {"amount": "NaN"}, {"amount": "Infinity"}, {"amount": "10000000000"}, {"mode": "UNSUPPORTED"}, {"transaction_id": ""}, {"transaction_date": "2099-01-01"}, {"transaction_date": "2026-02-30"}])
 async def test_invalid_payments_never_change_the_ledger(client, database, change):
     await seed(database)
     response = client.post("/api/admin/customers/alice/payments", json={**PAYMENT, **change}, headers=ADMIN)
@@ -154,3 +154,25 @@ async def test_pagination_balances_include_all_rows_and_backdated_payments(clien
     assert first["summary"]["balance_paise"] == 99980
     assert second["summary"] == first["summary"]
     assert [row["balance_paise"] for row in first["items"]+second["items"]] == [99980, 99990, 100000, 100010]
+
+
+@pytest.mark.asyncio
+async def test_cash_advance_and_bank_transfer_apply_to_invoices_across_pages(client, database):
+    await seed(database)
+    def post(url, body):
+        result = client.post("/api/" + url, json=body, headers=ADMIN)
+        assert result.status_code == 200, result.text
+        return result.json()
+    receipt = post("admin/customers/alice/payments", {**PAYMENT, "mode": "CASH", "transaction_date": "2026-01-01", "amount": "250", "transaction_id": "CASH-001"})
+    for oid, number in [("o1", "A"), ("o2", "B")]:
+        post("admin/orders/" + oid + "/close", {**INVOICE, "invoice_number": number, "amount": "200", "invoice_date": "2026-01-05" if oid=="o1" else "2026-01-06"})
+    bank = post("admin/customers/alice/payments", {**PAYMENT, "mode": "BANK_TRANSFER", "amount": "160"})
+    def own():
+        return client.get("/api/ledger/mine?limit=1&full_statement=true", headers=ALICE).json()
+    rows = own()["items"]
+    assert len(rows) == 4 and own()["summary"]["advance_paise"] == 1000
+    assert rows[0]["remaining_paise"] == 1000
+    assert [(a["reference"], a["amount_paise"]) for a in rows[1]["applications"]] == [(receipt["transaction_id"], 5000), (bank["transaction_id"], 15000)]
+    post("admin/payments/" + bank["id"] + "/void", {"reason": "Transfer reversed"})
+    assert own()["items"][1]["remaining_paise"] == 15000
+    assert own()["summary"]["outstanding_paise"] == 15000

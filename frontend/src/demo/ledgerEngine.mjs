@@ -13,7 +13,7 @@ export async function handleLedger({state,method,parts,body,params,customer,admi
     const c=customerFor(cid), rows=entries.filter(e=>e.customer_id===cid).map(e=>{const{history,created_by,reviewed_by,...row}=e;return row;});
     for(const order of state.orders.filter(o=>o.customer_id===cid))for(const invoice of [...(order.voided_invoices||[]),...(order.invoice?[order.invoice]:[])])rows.push({...invoice,entry_type:"invoice",transaction_date:invoice.invoice_date,customer_id:cid,order_id:order.id,order_number:order.order_number,description:"Invoice "+invoice.invoice_number});
     const {items,summary}=ledgerRows(rows);
-    return {customer:{id:c.id,name:c.name,mobile:c.mobile,company_name:c.company_name,status:c.status},currency:"INR",opening:rows.find(e=>e.entry_type==="opening")||null,summary,...paging(items)};
+    return {customer:{id:c.id,name:c.name,mobile:c.mobile,company_name:c.company_name,status:c.status},currency:"INR",opening:rows.find(e=>e.entry_type==="opening")||null,summary,...paging(items),...(params.full_statement ? {items} : {})};
   };
   if(parts[0]==="ledger"&&!customer)fail(401,"Customer login required");
   if(parts[0]==="ledger"&&parts[1]==="mine")return statement(customer.id);
@@ -58,7 +58,7 @@ export async function handleLedger({state,method,parts,body,params,customer,admi
   if(action!=="payments"||method!=="POST")fail(405,"Method not allowed");
   if("customer_id" in body)fail(400,"The customer is selected by the signed-in account or Admin route");
   const transaction_id=String(body.transaction_id||"").replace(/\s+/g,"").toUpperCase();if(!/^[A-Z0-9/_-]{3,128}$/.test(transaction_id))fail(400,"Enter a valid transaction ID");
-  if(!["GPAY","UPI","NET_BANKING"].includes(body.mode))fail(400,"Choose GPay, UPI or Net banking");
+  if(!["CASH","BANK_TRANSFER","GPAY","UPI","NET_BANKING"].includes(body.mode))fail(400,"Choose a valid payment mode");
   const values={customer_id:cid,amount_paise:amount(body.amount),mode:body.mode,transaction_id,transaction_date:date(body.transaction_date)};
   const status=parts[0]==="admin"?"confirmed":"pending",existing=entries.find(e=>e.transaction_id===transaction_id);
   if(existing){if(existing.status===status&&Object.entries(values).every(([k,v])=>existing[k]===v))return existing;fail(409,"This transaction ID is already recorded. Review the existing payment instead.");}

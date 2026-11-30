@@ -33,7 +33,7 @@ class OpeningBody(BookBody):
 class PaymentBody(BookBody):
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     transaction_date: date
-    mode: Literal["GPAY", "UPI", "NET_BANKING"]
+    mode: Literal["CASH", "GPAY", "UPI", "NET_BANKING", "BANK_TRANSFER"]
     transaction_id: str = Field(min_length=3, max_length=128)
     notes: str = Field(default="", max_length=500)
 
@@ -72,7 +72,26 @@ def public_entry(row):
     return {key: value for key, value in row.items() if key not in {"_id", "history", "created_by", "reviewed_by", "voided_by"}}
 
 
-async def statement(cid, page, limit):
+def allocate(rows):
+    """Match dated debits and credits oldest first, including advances and opening balances."""
+    debits = [r for r in rows if r["debit_paise"]]
+    credits = [r for r in rows if r["credit_paise"]]
+    for r in debits + credits:
+        r["remaining_paise"] = r["debit_paise"] + r["credit_paise"]
+        r["applications"] = []
+    i = j = 0
+    while i < len(debits) and j < len(credits):
+        d, c = debits[i], credits[j]
+        paid = min(d["remaining_paise"], c["remaining_paise"])
+        for row, other in ((d, c), (c, d)):
+            row["remaining_paise"] -= paid
+            row["applications"].append({"reference": other.get("invoice_number") or other.get("transaction_id") or "Opening balance",
+                                        "date": other["transaction_date"], "amount_paise": paid})
+        i += d["remaining_paise"] == 0
+        j += c["remaining_paise"] == 0
+
+
+async def statement(cid, page, limit, full_statement=False):
     customer = await customer_record(cid)
     rows = [public_entry(row) async for row in db.ledger_entries.find({"customer_id": cid})]
     opening = next((row for row in rows if row["entry_type"] == "opening"), None)
@@ -93,24 +112,25 @@ async def statement(cid, page, limit):
         credit += row["credit_paise"]
         balance += row["debit_paise"] - row["credit_paise"]
         row["balance_paise"] = balance
+    allocate(rows)
     rows.reverse()
     total = len(rows)
     return {"customer": customer, "currency": "INR", "opening": opening,
             "summary": {"debit_paise": debit, "credit_paise": credit, "balance_paise": balance,
                         "outstanding_paise": max(0, balance), "advance_paise": max(0, -balance),
                         "pending_payments": sum(row["status"] == "pending" for row in rows)},
-            "items": rows[(page - 1) * limit:page * limit], "total": total,
+            "items": rows if full_statement else rows[(page - 1) * limit:page * limit], "total": total,
             "page": page, "limit": limit, "pages": (total + limit - 1) // limit}
 
 
 @router.get("/ledger/mine")
-async def my_ledger(page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200), customer=Depends(get_current_customer)):
-    return await statement(customer["id"], page, limit)
+async def my_ledger(page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200), full_statement: bool = False, customer=Depends(get_current_customer)):
+    return await statement(customer["id"], page, limit, full_statement)
 
 
 @router.get("/admin/customers/{cid}/ledger")
-async def customer_ledger(cid: str, page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200), admin=Depends(require_module("customers"))):
-    return await statement(cid, page, limit)
+async def customer_ledger(cid: str, page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200), full_statement: bool = False, admin=Depends(require_module("customers"))):
+    return await statement(cid, page, limit, full_statement)
 
 
 @router.put("/admin/customers/{cid}/opening-balance")
