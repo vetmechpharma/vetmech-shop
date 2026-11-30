@@ -42,25 +42,28 @@ async def test_google_home_receives_brand_icon_name_and_visible_images(client, d
     assert 'address' not in org
     images = [attrs['src'] for tag, attrs in page.tags if tag == 'img']
     assert 'https://vetmechpharma.in/corporate/animal-care.webp' in images
-    assert 'https://vetmechpharma.in/api/uploads/actual.webp' in images
+    assert 'https://vetmechpharma.in/api/uploads/actual.webp' not in images
+    assert 'href="https://vetmechpharma.in/products/actual-product"' in result.text
     assert SAMPLE_ADDRESS not in result.text
 
 
 @pytest.mark.asyncio
 async def test_product_photo_is_visible_and_linked_without_public_prices_or_fake_reviews(client, database):
     await database.products.insert_one({'id': 'p', 'active': True, 'name': 'Product "A" <100 ml>', 'slug': 'actual-product',
-                                       'image': '/api/uploads/photo.webp', 'variants': [{'pack_size': '100 ml', 'mrp': 987654}]})
+                                       'image': '/api/uploads/photo.webp', 'images': ['/api/uploads/gallery.webp'],
+                                       'seo': {'og_image': '/api/uploads/social.jpg'},
+                                       'variants': [{'images': ['/api/uploads/pack.webp'], 'pack_size': '100 ml', 'mrp': 987654}]})
     result = client.get('/api/seo/render', params={'path': '/products/actual-product'})
     page = Page(result.text)
     image = next(attrs for tag, attrs in page.tags if tag == 'img')
     assert image['src'] == 'https://vetmechpharma.in/api/uploads/photo.webp'
+    assert [attrs['src'].split('/')[-1] for tag, attrs in page.tags if tag == 'img'] == ['photo.webp', 'gallery.webp', 'pack.webp']
+    assert page.meta('og:image').endswith('/social.jpg')
+    assert not any(node['@type'] == 'Product' for node in page.structured)
     assert image['alt'] == 'Product "A" <100 ml>'
-    product = next(node for node in page.structured if node['@type'] == 'Product')
     webpage = next(node for node in page.structured if node['@type'] == 'WebPage')
-    assert webpage['primaryImageOfPage']['url'] == product['image'] == image['src']
-    assert webpage['mainEntity']['@id'] == product['@id']
-    assert product['mainEntityOfPage'] == 'https://vetmechpharma.in/products/actual-product'
-    assert not any(key in product for key in ['offers', 'aggregateRating', 'review'])
+    assert webpage['primaryImageOfPage']['url'] == image['src']
+    assert webpage['url'] == 'https://vetmechpharma.in/products/actual-product'
     assert '987654' not in result.text
     assert page.meta('robots') == 'index, follow, max-image-preview:large'
 

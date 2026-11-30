@@ -231,9 +231,11 @@ async def seo_render(path: str = Query("/")):
         if prod:
             s = prod.get("seo") or {}
             v0 = (prod.get("variants") or [{}])[0]
-            image_candidates = [s.get("og_image"), *(prod.get("images") or []), prod.get("image")]
+            image_candidates = [prod.get("image"), *(prod.get("images") or [])]
             image_candidates += [image for variant in (prod.get("variants") or []) for image in (variant.get("images") or [])]
-            img = next((media_abs(image) for image in image_candidates if image and str(image).strip()), "")
+            photos = list(dict.fromkeys(media_abs(url.strip()) for url in image_candidates if isinstance(url, str) and url.strip()))
+            img = next(iter(photos), media_abs(s.get("og_image")))
+            gallery = "".join(image_html(url, prod["name"]) for url in photos or [img])
             title = _title(s.get("title") or prod["name"])
             desc = text(s.get("meta_description") or prod.get("short_description") or prod.get("full_description") or prod["name"])
             canonical = site_url(f"/products/{slug}")
@@ -254,7 +256,7 @@ async def seo_render(path: str = Query("/")):
             extra += "".join(f"<h2>{esc(f['q'])}</h2><p>{esc(text(f['a']))}</p>" for f in (s.get("faqs") or [])
                              if f and f.get("q") and f.get("a"))
             body = (f"<h1>{esc(prod['name'])}</h1><p>{esc(desc)}</p>"
-                    f"{image_html(img, prod['name'])}"
+                    f"{gallery}"
                     f"<p>Brand: {esc(prod.get('brand_name') or 'VETMECH')} | Pack: {esc(v0.get('pack_size'))}</p>"
                     f"{('<p>'+esc(text(prod.get('full_description')) )+'</p>') if prod.get('full_description') else ''}{extra}")
             page_ld = {"@context": "https://schema.org", "@type": "WebPage", "@id": canonical,
@@ -263,7 +265,7 @@ async def seo_render(path: str = Query("/")):
                 page_ld["mainEntity"] = {"@id": canonical + "#product"}
             if img:
                 page_ld["primaryImageOfPage"] = {"@type": "ImageObject", "url": img}
-            return _doc(title, desc, canonical, share_image(img or default_img),
+            return _doc(title, desc, canonical, share_image(media_abs(s.get("og_image")) or img or default_img),
                         ([product_ld] if shop_product else []) + [page_ld, _breadcrumb_ld(crumbs), _faq_ld(s.get("faqs"))],
                         robots="noindex, follow" if shop_product else s.get("robots", "index, follow"),
                         og_type="product", body=body,
@@ -388,8 +390,8 @@ async def seo_render(path: str = Query("/")):
         for index, item in enumerate(item for item in items if item.get("slug") and indexable(item)):
             label = item.get("name") or item.get("title")
             image = next((value for value in [*(item.get("images") or []), item.get("image"), item.get("featured_image")] if value), "")
-            photo = image_html(image, label) if index < 8 else ""
-            links.append(f'<li><a href="{esc(site_url(prefix + item["slug"]))}">{esc(label)}</a>{photo}</li>')
+            photo = image_html(image, label) if p != "/" and index < 8 else ""
+            links.append(f'<li><a href="{esc(site_url(prefix + item["slug"]))}">{esc(label)}{photo}</a></li>')
         body += "<ul>" + "".join(links) + "</ul>"
     return _doc(title, desc, canonical, page_img, [org, website] if p == "/" else [org],
                 robots=s.get("robots", "index, follow"), body=body)
