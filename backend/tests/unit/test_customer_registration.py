@@ -174,3 +174,18 @@ async def test_admin_account_validation_and_last_owner_protection(client, databa
     assert client.put("/api/admin/users/a1", json={"active": False}, headers=headers).status_code == 400
     assert client.put("/api/admin/users/a1", json={"role": "product_manager"}, headers=headers).status_code == 400
     assert client.put(f"/api/admin/users/{created.json()['id']}", json={"email": "owner@example.com"}, headers=headers).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_notifications_run_after_signup_result(client, database):
+    from fastapi import BackgroundTasks
+    proof = await grant(client, database)
+    tasks = BackgroundTasks()
+    auth_routes.send_email.reset_mock()
+    result = await auth_routes.register(auth_routes.Register(**BODY, verification_token=proof), tasks)
+    assert result["registered"] and await database.customers.count_documents({"mobile": MOBILE}) == 1
+    auth_routes.send_email.assert_not_awaited()
+    assert len(tasks.tasks) == 1
+    auth_routes.send_email.side_effect = RuntimeError("SMTP unavailable")
+    await tasks()
+    auth_routes.send_email.assert_awaited_once()

@@ -20,10 +20,10 @@ const LICENSE_REQUIRED = ["doctor", "agency", "medical_shop", "distributor"];
 export default function Register() {
   const loc = useLocation();
   const navigate = useNavigate();
-  const redirect = safeReturnPath(new URLSearchParams(loc.search).get("redirect"));
+  const redirect = safeReturnPath(new URLSearchParams(loc.search).get("redirect"), null);
   const [form, setForm] = useState({ ...empty, mobile: loc.state?.mobile || "" });
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(null);
+  const loginPath = redirect ? `/account?redirect=${encodeURIComponent(redirect)}` : "/account";
   const [confirmPassword, setConfirmPassword] = useState("");
   const [otpStep, setOtpStep] = useState("mobile");
   const [otp, setOtp] = useState("");
@@ -70,27 +70,16 @@ export default function Register() {
     if (form.password !== confirmPassword) { setError("Passwords do not match"); return; }
     setLoading(true); setError("");
     try {
-      const { data } = await api.post("/auth/register", { ...form, verification_token: verification.token });
-      setForm((f) => ({ ...f, password: "" })); setConfirmPassword(""); setVerification(null);
-      setDone(data);
-    } catch (e) { setError(apiError(e)); }
-    setLoading(false);
+      const { data } = await api.post("/auth/register", { ...form, verification_token: verification.token }, { timeout: 30000 });
+      navigate(loginPath, { replace: true, state: { showLogin: true, mobile: form.mobile, registrationMessage: data.message } });
+    } catch (e) {
+      if (e.response?.status === 409) {
+        navigate(loginPath, { replace: true, state: { showLogin: true, mobile: form.mobile, registrationMessage: "This mobile number is already registered. Sign in with your password." } });
+      } else {
+        setError(!e.response ? "We couldn't confirm registration. Try logging in with your mobile number and password before submitting again." : apiError(e));
+      }
+    } finally { setLoading(false); }
   };
-
-  if (done) {
-    return (
-      <div className="vm-container py-20 max-w-lg text-center">
-        <SEO noindex title="Registration Received" />
-        <CheckCircle2 className="w-16 h-16 mx-auto text-vm-green mb-4" />
-        <h1 className="font-heading text-2xl font-bold text-vm-ink">Registration Received</h1>
-        <p className="text-slate-600 mt-3" data-testid="register-success-msg">{done.message}</p>
-        <div className="mt-6 flex gap-3 justify-center">
-          <Button className="bg-vm-green hover:bg-vm-greenhover" onClick={() => navigate(redirect ? `/account?redirect=${encodeURIComponent(redirect)}` : "/account")} data-testid="register-goto-login">Go to Login</Button>
-          <Button variant="outline" onClick={() => navigate(redirect || "/products")}>Browse Products</Button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-[70vh] grid lg:grid-cols-2">
@@ -170,7 +159,7 @@ export default function Register() {
             {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Create Account
           </Button>
           </form>
-          <p className="text-sm text-slate-500 mt-4 text-center">Already have an account? <Link to="/account" className="text-vm-green font-semibold hover:underline">Login</Link></p>
+          <p className="text-sm text-slate-500 mt-4 text-center">Already have an account? <Link to={loginPath} state={{showLogin:true,mobile:form.mobile}} className="text-vm-green font-semibold hover:underline">Login</Link></p>
         </div>
       </div>
     </div>

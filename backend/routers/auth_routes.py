@@ -1,7 +1,8 @@
+import logging
 import secrets
 import hashlib
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import BackgroundTasks, APIRouter, HTTPException, Depends
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 
@@ -115,7 +116,7 @@ async def admin_me(admin: dict = Depends(get_current_admin)):
 
 # =============== CUSTOMER REGISTRATION ===============
 @router.post("/register")
-async def register(body: Register):
+async def register(body: Register, background_tasks: BackgroundTasks):
     mobile = _mobile(body.mobile)
     validate_customer_password(body.password)
     if not body.name.strip():
@@ -168,24 +169,32 @@ async def register(body: Register):
         "password_hash": password_hash,
     }
     await db.customers.insert_one(dict(doc))
-    await send_email(db, "admin", "New Customer Registration",
-                     f"New customer {doc['name']} ({mobile}), category {doc['category']}, status {status}.",
-                     kind="customer_registration")
-    # Notify admins on WhatsApp for fast approval
-    wa = await db.settings.find_one({"id": "whatsapp"}, {"_id": 0}) or {}
-    admin_msg = (f"🆕 New VETMECH registration\nName: {doc['prefix']} {doc['name']}\nMobile: {mobile}\n"
-                 f"Company: {doc['company_name'] or '—'}\nCategory: {doc['category']}\nStatus: {status.upper()}"
-                 + (" — please review & approve." if status == "pending" else "."))
-    for num in (wa.get("admin_numbers") or []):
-        if num:
-            await send_whatsapp(db, num, admin_msg, kind="new_registration")
-    if doc["email"]:
-        subj, ebody = await email_for(db, "welcome", {"name": doc["name"]})
-        await send_email(db, doc["email"], subj, ebody, kind="welcome")
+    background_tasks.add_task(_registration_notifications, doc["name"], mobile, doc["category"],
+                              status, doc["prefix"], doc["company_name"], doc["email"])
     return {"registered": True, "status": status,
             "message": ("Registration received. Your account is pending admin approval — "
                         "you'll be notified once approved." if status == "pending"
                         else "Registration successful. You can now log in.")}
+
+
+async def _registration_notifications(name, mobile, category, status, prefix, company, email):
+    try:
+        await send_email(db, "admin", "New Customer Registration",
+                         f"New customer {name} ({mobile}), category {category}, status {status}.",
+                         kind="customer_registration")
+        # Notify admins on WhatsApp for fast approval
+        wa = await db.settings.find_one({"id": "whatsapp"}, {"_id": 0}) or {}
+        admin_msg = (f"🆕 New VETMECH registration\nName: {prefix} {name}\nMobile: {mobile}\n"
+                     f"Company: {company or '—'}\nCategory: {category}\nStatus: {status.upper()}"
+                     + (" — please review & approve." if status == "pending" else "."))
+        for num in (wa.get("admin_numbers") or []):
+            if num:
+                await send_whatsapp(db, num, admin_msg, kind="new_registration")
+        if email:
+            subj, ebody = await email_for(db, "welcome", {"name": name})
+            await send_email(db, email, subj, ebody, kind="welcome")
+    except Exception:
+        logging.getLogger(__name__).exception("Registration notification delivery failed")
 
 
 # =============== REGISTRATION MOBILE VERIFICATION ===============

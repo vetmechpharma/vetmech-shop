@@ -16,11 +16,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { toast } from "sonner";
 import { statusMeta, CUSTOMER_CATEGORIES } from "@/lib/constants";
 import { User, Package, RotateCcw, LogOut, MapPin, ShoppingCart, Wallet } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 export default function Account() {
   const { customer, loading, logout } = useAuth();
-  const [authOpen, setAuthOpen] = useState(false);
+  const { state } = useLocation();
+  const [authOpen, setAuthOpen] = useState(!!state?.showLogin);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const redirect = params.get("redirect") ? safeReturnPath(params.get("redirect")) : null;
@@ -51,7 +52,7 @@ export default function Account() {
             <p className="text-sm text-slate-500 mt-4">New customer? <Link to="/register" className="text-vm-green font-semibold hover:underline">Create an account</Link></p>
           </div>
         </div>
-        <AuthDialog open={authOpen} onOpenChange={setAuthOpen} onLoggedIn={() => {}} />
+        <AuthDialog initialMobile={state?.mobile || ""} notice={state?.registrationMessage} open={authOpen} onOpenChange={setAuthOpen} onLoggedIn={() => {}} />
       </div>
     );
   }

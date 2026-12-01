@@ -10,10 +10,10 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Loader2, ArrowRight } from "lucide-react";
 
-export default function AuthDialog({ open, onOpenChange, onLoggedIn }) {
+export default function AuthDialog({ open, onOpenChange, onLoggedIn, initialMobile = "", notice }) {
   const { loginWithToken } = useAuth();
   const navigate = useNavigate();
-  const [mobile, setMobile] = useState("");
+  const [mobile, setMobile] = useState(initialMobile);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -38,7 +38,7 @@ export default function AuthDialog({ open, onOpenChange, onLoggedIn }) {
     <DialogContent className="max-w-sm" data-testid="auth-dialog">
       <DialogHeader>
         <DialogTitle className="font-heading text-vm-ink">Welcome to Partner Shop</DialogTitle>
-        <DialogDescription>Sign in with your registered mobile number and password.</DialogDescription>
+        <DialogDescription>{notice || "Sign in with your registered mobile number and password."}</DialogDescription>
       </DialogHeader>
       <form onSubmit={login} className="space-y-4 pt-2">
         <div className="space-y-2"><Label htmlFor="customer-login-mobile">Mobile number</Label>
