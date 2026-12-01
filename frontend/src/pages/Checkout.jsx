@@ -1,3 +1,4 @@
+import {deliveryAddresses} from "@/lib/deliveryAddresses.mjs";
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, apiError } from "@/lib/api";
@@ -27,14 +28,15 @@ export default function Checkout() {
   const navigate = useNavigate();
   const { calc, clear, items } = useCart();
   const qc=useQueryClient();
-  const { customer } = useAuth();
+  const { customer, refresh } = useAuth();
   const { data: website } = useSettings("website");
   const [authOpen, setAuthOpen] = useState(false);
   const verified = !!customer;
   const approved = customer?.status === "active" || (customer && !customer.status && customer.active !== false);
   const mobile = customer?.mobile || "";
-  const existing = customer;
-  const [useExistingAddr, setUseExistingAddr] = useState(true);
+  const addresses = deliveryAddresses(customer);
+  const [choice,setChoice] = useState(null);
+  const selected = choice==="new" ? null : addresses.find(a=>a.key===choice) || addresses[0];
   const [loading, setLoading] = useState(false);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [cashDiscount, setCashDiscount] = useState(false);
@@ -56,9 +58,7 @@ export default function Checkout() {
     if (loading) return;
     if (!approved) { toast.error("Sign in with an approved account to place an order"); return; }
     if (calc.items.length === 0) { toast.error("Your cart is empty"); return; }
-    const addr = (existing && useExistingAddr && existing.default_address)
-      ? existing.default_address
-      : { line1: form.line1, line2: form.line2, line3: form.line3, pincode: form.pincode, state: form.state, district: form.district };
+    const addr = selected?.address || { line1: form.line1, line2: form.line2, line3: form.line3, pincode: form.pincode, state: form.state, district: form.district };
     if (!addr.line1 || !addr.pincode || !addr.state) { toast.error("Please complete your delivery address"); return; }
     if (!/^\d{6}$/.test(String(addr.pincode))) { toast.error("Enter a valid 6-digit pincode"); return; }
     if (!acceptTerms) { toast.error("Please accept the Terms & Conditions"); return; }
@@ -80,6 +80,7 @@ export default function Checkout() {
         accept_terms: acceptTerms, cash_discount: cashDiscount, client_meta: clientMeta,
       });
       clear();
+      void refresh();
       qc.invalidateQueries({queryKey:["my-pending-items"]});
       qc.invalidateQueries({queryKey:["my-orders"]});
       toast.success(`Order ${data.order_number || ""} placed successfully!`);
@@ -145,22 +146,11 @@ export default function Checkout() {
               {/* Address */}
               <div className="border border-[#E2E8F0] rounded-lg p-5">
                 <h2 className="font-heading font-bold text-vm-ink mb-4">Delivery Address</h2>
-                {existing?.default_address && (
-                  <RadioGroup value={useExistingAddr ? "existing" : "new"} onValueChange={(v) => setUseExistingAddr(v === "existing")} className="mb-4">
-                    <label className="flex items-start gap-3 border border-[#E2E8F0] rounded-md p-3 cursor-pointer">
-                      <RadioGroupItem value="existing" className="mt-1" data-testid="use-existing-address" />
-                      <span className="text-sm text-slate-600">
-                        <strong className="text-vm-ink">Use saved address</strong><br />
-                        {existing.default_address.line1}, {existing.default_address.district}, {existing.default_address.state} - {existing.default_address.pincode}
-                      </span>
-                    </label>
-                    <label className="flex items-center gap-3 border border-[#E2E8F0] rounded-md p-3 cursor-pointer">
-                      <RadioGroupItem value="new" data-testid="use-new-address" />
-                      <span className="text-sm text-vm-ink font-medium">Use a new address</span>
-                    </label>
-                  </RadioGroup>
-                )}
-                {(!existing?.default_address || !useExistingAddr) && (
+                {!!addresses.length && <RadioGroup value={selected?.key || "new"} onValueChange={setChoice} className="mb-4">
+                  {addresses.map(({key,label,address})=><label key={key} className="flex gap-3 border rounded-md p-3"><RadioGroupItem value={key}/><span><strong>{label}</strong><br/>{[address.line1,address.line2,address.line3,address.district,address.state,address.pincode].filter(Boolean).join(", ")}</span></label>)}
+                  <label className="flex gap-3 p-3"><RadioGroupItem value="new"/>Use a new delivery address</label>
+                </RadioGroup>}
+                {!selected && (
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2"><Label>Address Line 1</Label><Input value={form.line1} onChange={(e) => set("line1", e.target.value)} data-testid="addr-line1" /></div>
                     <div><Label>Address Line 2</Label><Input value={form.line2} onChange={(e) => set("line2", e.target.value)} /></div>

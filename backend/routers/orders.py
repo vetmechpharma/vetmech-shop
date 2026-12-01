@@ -1,3 +1,7 @@
+import re
+from pymongo.errors import DuplicateKeyError
+from pydantic import ValidationError
+from routers.ledger import CloseBody, check_date, paise
 from fastapi import APIRouter, HTTPException, Depends, Body, Query, BackgroundTasks, Header, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List
@@ -127,7 +131,10 @@ async def checkout_customer(body: CheckoutBody, customer):
     addr = body.address.model_dump()
     addr["id"] = new_id()
     if body.save_address:
-        addresses = [addr] + cust.get("addresses", [])
+        fields = ("line1", "line2", "line3", "district", "state", "pincode")
+        def key(a):
+            return tuple(str(a.get(k) or "").strip().casefold() for k in fields)
+        addresses = [addr] + [a for a in cust.get("addresses", []) if key(a) != key(addr)]
         update = {"addresses": addresses[:10], "default_address": addr}
         await db.customers.update_one({"id": cust["id"]}, {"$set": update})
         cust.update(update)
@@ -322,6 +329,20 @@ async def order_prev_pricing(oid: str, admin=Depends(require_module("orders"))):
     return {"customer_id": cid, "prices": prices}
 
 
+@router.get("/admin/order-products")
+async def order_products(admin=Depends(require_module("orders"))):
+    fields = {"_id": 0, "id": 1, "name": 1, "variants.id": 1, "variants.pack_size": 1, "variants.unit": 1}
+    return {"items": await db.products.find({"deleted_at": {"$exists": False}}, fields).sort("name", 1).to_list(None)}
+
+
+@router.get("/admin/order-customers")
+async def order_customers(q: str = Query(min_length=2, max_length=100), admin=Depends(require_module("orders"))):
+    rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+    query = {"status": {"$ne": "deleted"}, "$or": [{k: rx} for k in ("mobile", "normalized_mobile", "name", "company_name")]}
+    fields = {k: 1 for k in ("id", "name", "mobile", "company_name", "category", "address", "default_address", "district", "state", "pincode")}
+    return {"items": await db.customers.find(query, {**fields, "_id": 0}).limit(20).to_list(20)}
+
+
 @router.post("/admin/orders")
 async def admin_create_order(body: dict = Body(...), admin=Depends(require_module("orders"))):
     if body.get("status") == "closed":
@@ -329,6 +350,15 @@ async def admin_create_order(body: dict = Body(...), admin=Depends(require_modul
     cust = None
     if body.get("customer_id"):
         cust = await db.customers.find_one({"id": body["customer_id"]}, {"_id": 0})
+        if not cust or cust.get("status") == "deleted":
+            raise HTTPException(404, "Selected customer is unavailable")
+    elif body.get("mobile"):
+        mobile = normalize_mobile(body["mobile"])
+        if len(mobile) != 10:
+            raise HTTPException(400, "Enter a valid mobile number")
+        cust = await db.customers.find_one({"$or": [{"normalized_mobile": mobile}, {"mobile": mobile}]})
+        if cust and cust.get("status") == "deleted":
+            raise HTTPException(409, "This customer is deleted")
     if not cust:
         cust = {
             "id": new_id(), "prefix": body.get("prefix", "Mr."), "name": body.get("name", "Customer"),
@@ -363,14 +393,27 @@ async def admin_create_order(body: dict = Body(...), admin=Depends(require_modul
 
 @router.delete("/admin/orders/{oid}")
 async def delete_order(oid: str, admin=Depends(require_module("orders"))):
-    order = await db.orders.find_one({"id": oid})
-    if order and (order.get("invoice") or order.get("voided_invoices") or order.get("pending_items")):
-        raise HTTPException(409, "Orders with invoice or pending-item history must be retained. Cancel the order instead.")
-    res = await db.orders.delete_one({"id": oid, "invoice": None, "voided_invoices.0": {"$exists": False}, "pending_items.0": {"$exists": False}})
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Not found")
-    await log_audit(db, admin, "delete", "order", oid)
-    return {"deleted": True}
+    raise HTTPException(409, "Order numbers are permanent. Cancel the order instead.")
+
+
+@router.post("/admin/orders/{oid}/cancel")
+async def cancel_order(oid: str, admin=Depends(require_module("orders"))):
+    order = await db.orders.find_one({"id": oid}, {"_id": 0})
+    if not order:
+        raise HTTPException(404, "Order not found")
+    if order["status"] == "cancelled":
+        return {"status": "cancelled"}
+    now = now_iso()
+    update = {"$set": {"status": "cancelled", "updated_at": now},
+              "$push": {"activity": {"id": new_id(), "at": now, "actor": admin["name"], "text": "Order cancelled; original order number retained"}}}
+    if order.get("invoice"):
+        update["$push"]["voided_invoices"] = {**order["invoice"], "status": "voided", "reason": "Order cancelled", "voided_at": now, "voided_by": admin["id"]}
+        update["$unset"] = {"invoice": "", "invoice_key": "", "closed_at": ""}
+    result = await db.orders.update_one({"id": oid, "updated_at":order.get("updated_at")}, update)
+    if not result.matched_count:
+        raise HTTPException(409, "Order changed; refresh before cancelling")
+    await log_audit(db, admin, "cancel", "order", oid)
+    return {"status": "cancelled"}
 
 
 @router.patch("/admin/orders/{oid}/status")
@@ -379,17 +422,19 @@ async def update_status(oid: str, body: dict = Body(...), admin=Depends(require_
     if not order:
         raise HTTPException(status_code=404, detail="Not found")
     new_status = body.get("status")
+    if order["status"] == "cancelled":
+        raise HTTPException(409, "Cancelled orders cannot change status")
     if new_status not in STATUS_LABELS:
         raise HTTPException(status_code=400, detail="Invalid status")
     if new_status == "closed":
         raise HTTPException(400, "Use Close order with an invoice number, date and amount")
-    if order.get("invoice", {}).get("status") == "posted":
+    if order.get("invoice", {}).get("status") == "posted" and new_status != "delivered":
         raise HTTPException(409, "Void the posted invoice before changing this order's status")
     add_order_activity(order, f"Status changed {STATUS_LABELS.get(order['status'])} → {STATUS_LABELS[new_status]}", admin["name"])
     set_fields = {"status": new_status, "updated_at": now_iso(), "activity": order["activity"]}
     if new_status == "delivered":
         set_fields["delivered_at"] = now_iso()
-    changed = await db.orders.update_one({"id": oid, "invoice.status": {"$ne": "posted"}}, {"$set": set_fields})
+    changed = await db.orders.update_one({"id": oid, "updated_at": order.get("updated_at"), "status": order["status"]}, {"$set": set_fields})
     if not changed.matched_count:
         raise HTTPException(409, "This order was invoiced; refresh it before changing status")
     # WhatsApp status notification — uses editable Message Templates
@@ -507,6 +552,8 @@ async def edit_order(oid: str, body: dict = Body(...), admin=Depends(require_mod
     order = await db.orders.find_one({"id": oid})
     if not order:
         raise HTTPException(status_code=404, detail="Not found")
+    if order["status"] == "cancelled":
+        raise HTTPException(409, "Cancelled orders cannot be edited")
     if "items" in body and order.get("invoice", {}).get("status") == "posted":
         raise HTTPException(409, "Void the posted invoice before changing order items or pricing")
     updates = {"updated_at": now_iso()}
@@ -514,6 +561,8 @@ async def edit_order(oid: str, body: dict = Body(...), admin=Depends(require_mod
         cust = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
         requested_vids = [it.get("variant_id") for it in body["items"] if int(it.get("qty", 0)) > 0]
         lines = await build_priced_lines(body["items"], cust)
+        if not lines:
+            raise HTTPException(400, "At least one order item is required")
         resolved_vids = {l["variant_id"] for l in lines}
         missing = [v for v in requested_vids if v not in resolved_vids]
         if requested_vids and missing:
@@ -728,13 +777,16 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
     order = await db.orders.find_one({"id": oid})
     if not order:
         raise HTTPException(404, "Not found")
-    if order.get("invoice", {}).get("status") == "posted":
-        raise HTTPException(409, "Void the posted invoice before changing dispatch details")
+    if order["status"] == "cancelled" or (order.get("invoice") and not body):
+        raise HTTPException(409, "Cannot apply this dispatch update")
+    if body.get("expected_updated_at") and body["expected_updated_at"] != order.get("updated_at"):
+        raise HTTPException(409, "Order changed. Refresh before editing dispatch.")
+    current = order.get("invoice") or {}
     cases = body.get("cases")
     transport = (body.get("transport") or "").strip()
     lr = (body.get("lr_number") or "").strip()
     already = order.get("status") == "dispatched" or bool(order.get("dispatch"))
-    if not cases or int(cases) <= 0:
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", str(cases or "")):
         raise HTTPException(400, "Number of cases is required")
     if not transport:
         raise HTTPException(400, "Transport is required")
@@ -754,10 +806,30 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
         add_order_activity(order, f"Updated dispatch details · LR {lr or '—'} · Invoice {dispatch['invoice_number'] or '—'}", admin["name"])
     else:
         add_order_activity(order, f"Dispatched via {transport} · {dispatch['cases']} case(s) · LR {lr or '—'} · Freight {dispatch['freight']}", admin["name"])
-    changed = await db.orders.update_one({"id": oid, "invoice.status": {"$ne": "posted"}}, {"$set": {
-        "status": "dispatched", "dispatch": dispatch, "updated_at": now_iso(), "activity": order["activity"]}})
+    changes = {"status": order["status"] if order["status"] in ("closed", "delivered") else "dispatched",
+               "dispatch": dispatch, "updated_at": now_iso(), "activity": order["activity"]}
+    update = {"$set": changes}
+    if current and not (prev.get("invoice_number") or body.get("invoice_number")):
+        dispatch.update(invoice_number=current["invoice_number"], invoice_date=current["invoice_date"],
+                        invoice_value=current["amount_paise"] / 100)
+    if dispatch["invoice_number"] or dispatch["invoice_value"] not in ("", None):
+        try:
+            bill = CloseBody(invoice_number=dispatch["invoice_number"], invoice_date=dispatch["invoice_date"], amount=dispatch["invoice_value"])
+        except ValidationError:
+            raise HTTPException(400, "Enter the invoice number, date and a positive value with up to two decimals")
+        values = {"invoice_number": bill.invoice_number, "invoice_date": check_date(bill.invoice_date), "amount_paise": paise(bill.amount)}
+        if any(current.get(k) != v for k, v in values.items()):
+            year = bill.invoice_date.year - (bill.invoice_date.month < 4)
+            changes["invoice_key"] = f"{year}:{bill.invoice_number.casefold()}"
+            changes["invoice"] = {**values, "id": new_id(), "status": "posted", "created_at": now_iso(), "created_by": admin["id"]}
+            if current:
+                update["$push"] = {"voided_invoices": {**current, "status": "voided", "reason": "Corrected in dispatch", "voided_at": now_iso(), "voided_by": admin["id"]}}
+    try:
+        changed = await db.orders.update_one({"id": oid, "updated_at": order.get("updated_at"), "status":order["status"]}, update)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Invoice number already used in this financial year")
     if not changed.matched_count:
-        raise HTTPException(409, "This order was invoiced; refresh it before changing dispatch details")
+        raise HTTPException(409, "Order changed; refresh before saving dispatch")
     await log_audit(db, admin, "dispatch", "order", oid, {"transport": transport, "lr": lr})
     if body.get("notify"):
         cust = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})

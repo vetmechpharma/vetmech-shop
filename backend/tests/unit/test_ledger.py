@@ -176,3 +176,26 @@ async def test_cash_advance_and_bank_transfer_apply_to_invoices_across_pages(cli
     post("admin/payments/" + bank["id"] + "/void", {"reason": "Transfer reversed"})
     assert own()["items"][1]["remaining_paise"] == 15000
     assert own()["summary"]["outstanding_paise"] == 15000
+
+
+@pytest.mark.asyncio
+async def test_dispatch_correction_and_cancel_preserve_one_number_and_net_debit(client, database):
+    await seed(database)
+    url = "/api/admin/orders/o1/dispatch"
+    details = dict(cases=2, transport="Pickup", invoice_number="AB/17", invoice_value="100.25", invoice_date=DAY)
+    for _ in range(2):
+        assert client.post(url, json=details, headers=ADMIN).status_code == 200
+    assert ledger(client)["total"] == 1
+    first = client.post(url,json={**details,"lr_number":"LR8"},headers=ADMIN).json()
+    assert first["status"] == "delivered" and ledger(client)["total"] == 1
+    await database.orders.update_one({"id":"o1"},{"$set":{"status":"closed"}})
+    updated = client.post(url,json={**details,"invoice_value":"95.75"},headers=ADMIN).json()
+    assert updated["status"] == "closed" and ledger(client)["summary"]["balance_paise"] == 9575
+    assert client.post("/api/admin/orders/o2/dispatch",json=details,headers=ADMIN).status_code == 409
+    for _ in range(2):
+        assert client.post("/api/admin/orders/o1/cancel",headers=ADMIN).status_code == 200
+    final = await database.orders.find_one({"id":"o1"})
+    assert final["status"] == "cancelled" and final["order_number"] == "o1"
+    assert len(final["voided_invoices"]) == 2 and ledger(client)["summary"]["balance_paise"] == 0
+    assert client.get("/api/admin/order-customers?q=alice",headers=ADMIN).json()["items"][0]["id"] == "alice"
+    assert client.get("/api/admin/order-customers?q=9000000000",headers=ADMIN).json()["items"][0]["name"] == "Alice"

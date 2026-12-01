@@ -94,8 +94,9 @@ test("approval workflow enables a pending sample customer", async () => {
 
 test("dispatch details are saved and can be edited", async () => {
   const { call } = setup();
-  const result = await call("POST", "/admin/orders/o1/dispatch", { cases: 2, transport_id: "tr1", freight: "paid", invoice_number: "SAMPLE-1" });
+  const result = await call("POST", "/admin/orders/o1/dispatch", { cases: 2, transport_id: "tr1", freight: "paid", invoice_number: "SAMPLE-1", invoice_value: "125.25", invoice_date:"2025-05-01" });
   assert.equal(result.status, "dispatched");
+  assert.equal(result.invoice.amount_paise,12525);
   assert.equal(result.dispatch.transport_name, "Demo Logistics");
   await call("POST", "/admin/orders/o1/dispatch", { cases: 2, transport_id: "tr1", lr_number: "DEMO-LR-EDIT" });
   assert.equal((await call("GET", "/admin/orders/o1")).dispatch.invoice_number, "SAMPLE-1");

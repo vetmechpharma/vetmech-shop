@@ -1,3 +1,4 @@
+import {deliveryAddresses} from "@/lib/deliveryAddresses.mjs";
 import LoadError from "@/components/LoadError";
 import React, { useState } from "react";
 import {Link,useSearchParams} from "react-router-dom";
@@ -13,7 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Loader2, Eye, Download, FileText, Plus, Trash2, X } from "lucide-react";
+import { Loader2, Eye, Download, FileText, Plus, X } from "lucide-react";
 import { ORDER_STATUSES, statusMeta, CUSTOMER_CATEGORIES, INDIAN_STATES } from "@/lib/constants";
 import { exportRows } from "@/lib/exportUtils";
 import OrderInvoicePanel from "@/components/ledger/OrderInvoicePanel";
@@ -27,7 +28,7 @@ export default function AdminOrders() {
   const [params] = useSearchParams();
   const [detailId, setDetailId] = useState(params.get("order_id") || null);
   const [createOpen, setCreateOpen] = useState(false);
-  const delOrder = useMutation({ mutationFn: async (id) => (await api.delete(`/admin/orders/${id}`)).data, onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-orders"] }); toast.success("Order deleted"); }, onError: (e) => toast.error(apiError(e)) });
+  const delOrder = useMutation({ mutationFn: async (id) => (await api.post(`/admin/orders/${id}/cancel`)).data, onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-orders"] }); toast.success("Order cancelled"); }, onError: (e) => toast.error(apiError(e)) });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["admin-orders", status, q],
@@ -83,8 +84,8 @@ export default function AdminOrders() {
                   <TableCell className="text-sm text-slate-600">{o.invoice?.invoice_number || o.dispatch?.invoice_number || <span className="text-slate-300">—</span>}</TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     <Button variant="ghost" size="icon" onClick={() => setDetailId(o.id)} aria-label={`View order ${o.order_number}`} data-testid={`view-order-${o.order_number}`}><Eye className="w-4 h-4" /></Button>
-                    <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="icon" className="text-red-500" aria-label={`Delete order ${o.order_number}`} data-testid={`delete-order-${o.order_number}`}><Trash2 className="w-4 h-4" /></Button></AlertDialogTrigger>
-                      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete order {o.order_number}?</AlertDialogTitle></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction className="bg-red-600" onClick={() => delOrder.mutate(o.id)}>Delete</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+                    <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-red-500" disabled={o.status==="cancelled"} aria-label={`Cancel order ${o.order_number}`} data-testid={`delete-order-${o.order_number}`}>Cancel order</Button></AlertDialogTrigger>
+                      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Cancel order {o.order_number}? The order number will be kept and any posted invoice reversed.</AlertDialogTitle></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep order</AlertDialogCancel><AlertDialogAction className="bg-red-600" onClick={() => delOrder.mutate(o.id)}>Cancel order</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
                   </TableCell>
                 </TableRow>
               ))}
@@ -100,8 +101,15 @@ export default function AdminOrders() {
 
 function CreateOrderDialog({ open, onOpenChange, onCreated }) {
   const [form, setForm] = useState({ category: "doctor", items: [], line1: "", pincode: "", state: "", district: "" });
+  const [search,setSearch]=useState("");
+  const matches=useQuery({queryKey:["order-customers",search],enabled:open&&search.trim().length>=2,queryFn:async()=>(await api.get("/admin/order-customers",{params:{q:search.trim()}})).data.items});
+  const selectCustomer=c=>{
+    const a=deliveryAddresses(c)[0]?.address||{};
+    setForm(f=>({...f,customer_id:c.id,name:c.name,mobile:c.mobile,company_name:c.company_name||"",category:c.category||"other",line1:a.line1||"",district:a.district||"",state:a.state||"",pincode:a.pincode||""}));
+    setSearch("");
+  };
   const [saving, setSaving] = useState(false);
-  const { data: products } = useQuery({ queryKey: ["ao-products"], queryFn: async () => (await api.get("/admin/products", { params: { limit: 200 } })).data, enabled: open });
+  const { data: products } = useQuery({ queryKey: ["ao-products"], queryFn: async () => (await api.get("/admin/order-products")).data, enabled: open });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const addRow = () => set("items", [...form.items, { product_id: "", variant_id: "", qty: 1 }]);
   const setRow = (i, k, v) => setForm((f) => ({ ...f, items: f.items.map((r, ri) => ri === i ? { ...r, [k]: v } : r) }));
@@ -114,7 +122,7 @@ function CreateOrderDialog({ open, onOpenChange, onCreated }) {
     setSaving(true);
     try {
       await api.post("/admin/orders", {
-        name: form.name, mobile: form.mobile, company_name: form.company_name, category: form.category,
+        customer_id: form.customer_id, name: form.name, mobile: form.mobile, company_name: form.company_name, category: form.category,
         address: { line1: form.line1, pincode: form.pincode, state: form.state, district: form.district },
         items, status: form.status || "new",
       });
@@ -129,9 +137,11 @@ function CreateOrderDialog({ open, onOpenChange, onCreated }) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto" data-testid="create-order-dialog">
         <DialogHeader><DialogTitle className="font-heading">Create Order (Admin)</DialogTitle></DialogHeader>
+        <Label>Find existing customer by name or mobile</Label><Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Type at least 2 characters"/>
+        {search.trim().length>=2 && <div>{matches.isFetching?"Searching…":matches.isError?"Customer search failed. Try again.":matches.data?.length?matches.data.map(c=><Button key={c.id} variant="outline" onClick={()=>selectCustomer(c)}>{c.name} · {c.mobile}</Button>):"No matching customer"}</div>}
         <div className="grid sm:grid-cols-2 gap-3">
-          <div><Label>Customer Name</Label><Input value={form.name || ""} onChange={(e) => set("name", e.target.value)} data-testid="co-name" /></div>
-          <div><Label>Mobile</Label><Input value={form.mobile || ""} onChange={(e) => set("mobile", e.target.value)} data-testid="co-mobile" /></div>
+          <div><Label>Customer Name</Label><Input readOnly={!!form.customer_id} value={form.name || ""} onChange={(e) => set("name", e.target.value)} data-testid="co-name" /></div>
+          <div><Label>Mobile</Label><Input readOnly={!!form.customer_id} value={form.mobile || ""} onChange={(e) => set("mobile", e.target.value)} data-testid="co-mobile" /></div>
           <div><Label>Company (optional)</Label><Input value={form.company_name || ""} onChange={(e) => set("company_name", e.target.value)} /></div>
           <div><Label>Category</Label><Select value={form.category} onValueChange={(v) => set("category", v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{CUSTOMER_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select></div>
           <div className="sm:col-span-2"><Label>Address Line</Label><Input value={form.line1} onChange={(e) => set("line1", e.target.value)} /></div>
@@ -165,6 +175,9 @@ function OrderDetail({ id, onClose, onChange }) {
   const [notes, setNotes] = useState("");
   const [editMode, setEditMode] = useState(false);
   const [rows, setRows] = useState([]);
+  const catalog=useQuery({queryKey:["ao-products"],enabled:editMode,queryFn:async()=>(await api.get("/admin/order-products")).data});
+  const variants=(catalog.data?.items||[]).flatMap(p=>(p.variants||[]).map(v=>({variant_id:v.id,name:p.name,pack:[v.pack_size,v.unit].filter(Boolean).join(" ")})));
+
   const [updatePricing, setUpdatePricing] = useState(false);
   const [notifyOos, setNotifyOos] = useState(true);
   const [prevPricing, setPrevPricing] = useState({});
@@ -181,6 +194,7 @@ function OrderDetail({ id, onClose, onChange }) {
   });
   const savePricing = useMutation({
     mutationFn: async () => {
+      if(!rows.length || rows.some(r=>!Number.isInteger(Number(r.qty))||Number(r.qty)<1)) throw new Error("Each order needs at least one item with a positive whole quantity");
       const items = rows.map((r) => ({
         variant_id: r.variant_id, qty: Number(r.qty),
         rate: r.rate === "" ? null : Number(r.rate),
@@ -219,9 +233,9 @@ function OrderDetail({ id, onClose, onChange }) {
             <div className="mt-4 space-y-5 text-sm">
               <div>
                 <Label>Order Status</Label>
-                <Select value={order.status} disabled={!!order.invoice} onValueChange={(v) => setStatus.mutate(v)}>
+                <Select value={order.status} disabled={order.status==="cancelled" || order.status==="closed"} onValueChange={(v) => setStatus.mutate(v)}>
                   <SelectTrigger className="mt-1" data-testid="change-status"><SelectValue /></SelectTrigger>
-                  <SelectContent>{ORDER_STATUSES.filter(s=>s.value!=="closed"||order.status==="closed").map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent>
+                  <SelectContent>{ORDER_STATUSES.filter(s=>(s.value===order.status || (s.value!=="closed" && s.value!=="cancelled" && (!order.invoice || s.value==="delivered")))).map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
 
@@ -243,7 +257,7 @@ function OrderDetail({ id, onClose, onChange }) {
               <div>
                 <div className="flex items-center justify-between">
                   <Label>Products & Pricing</Label>
-                  {!editMode && !order.invoice && <Button size="sm" variant="outline" onClick={startEdit} data-testid="order-edit-pricing">Edit Pricing</Button>}
+                  {!editMode && !order.invoice && order.status!=="cancelled" && <Button size="sm" variant="outline" onClick={startEdit} data-testid="order-edit-pricing">Edit order</Button>}
                 </div>
                 {!editMode ? (
                   <>
@@ -259,11 +273,12 @@ function OrderDetail({ id, onClose, onChange }) {
                   </>
                 ) : (
                   <div className="border rounded-lg mt-1 divide-y">
+                    <label className="block p-3">Add product and packing<select className="block w-full border p-2" value="" onChange={e=>{const v=variants.find(v=>v.variant_id===e.target.value);if(v)setRows(rs=>[...rs,{...v,qty:1,rate:"",buy:"",free:"",oos:false}]);}}><option value="">Select product</option>{variants.filter(v=>!rows.some(r=>r.variant_id===v.variant_id)).map(v=><option key={v.variant_id} value={v.variant_id}>{v.name} · {v.pack}</option>)}</select></label>
                     {rows.map((r, i) => (
                       <div key={r.variant_id} className={`p-3 space-y-2 ${r.oos ? "bg-red-50" : ""}`} data-testid={`order-edit-row-${i}`}>
                         <div className="flex items-center justify-between">
                           <p className="font-medium text-vm-ink">{r.name} <span className="text-xs text-slate-400">{r.pack}</span></p>
-                          <label className="flex items-center gap-1.5 text-xs cursor-pointer shrink-0" data-testid={`order-oos-label-${i}`}>
+                          <Button variant="ghost" size="sm" onClick={()=>setRows(rs=>rs.filter(x=>x.variant_id!==r.variant_id))}>Remove</Button><label className="flex items-center gap-1.5 text-xs cursor-pointer shrink-0" data-testid={`order-oos-label-${i}`}>
                             <input type="checkbox" checked={!!r.oos} onChange={(e) => setRow(i, "oos", e.target.checked)} data-testid={`order-oos-${i}`} />
                             <span className={r.oos ? "text-red-600 font-medium" : "text-slate-500"}>Out of stock</span>
                           </label>
@@ -310,9 +325,9 @@ function OrderDetail({ id, onClose, onChange }) {
                 )}
               </div>
 
-              {!order.invoice&&<DispatchSection key={order.id + (order.dispatch?.cases ? "-d" : "-p")} order={order} onDone={() => { qc.invalidateQueries({ queryKey: ["admin-order", id] }); onChange(); }} />}
-              {order.invoice&&<EnvelopePanel standalone order={order} dispatch={order.dispatch||{}} onDone={()=>{qc.invalidateQueries({queryKey:["admin-order",id]});onChange();}}/>}
-              <OrderInvoicePanel key={order.id+"-"+(order.invoice?.id||"open")} order={order} onDone={onChange}/>
+              {order.status!=="cancelled"&&<DispatchSection key={order.id + (order.dispatch?.dispatched_at || "-p") + (order.invoice?.id || "")} order={order} onDone={() => { qc.invalidateQueries({ queryKey: ["admin-order", id] }); onChange(); }} />}
+              {order.status==="cancelled"&&order.dispatch&&<EnvelopePanel standalone order={order} dispatch={order.dispatch||{}} onDone={()=>{qc.invalidateQueries({queryKey:["admin-order",id]});onChange();}}/>}
+              {order.invoice && <OrderInvoicePanel key={order.id+"-"+(order.invoice?.id||"open")} order={order} onDone={onChange}/>}
 
               <div>
                 <Label>Internal Notes</Label>

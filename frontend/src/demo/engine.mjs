@@ -206,12 +206,16 @@ export function createDemoEngine(storage) {
       if (!body.accept_terms) throw new DemoError(400, "Accept the demo terms before placing an order.");
       if (body.mobile !== customer.mobile) throw new DemoError(403, "Use your logged-in sample mobile.");
       result = makeOrder(body, customer);
+      if(body.save_address && body.address){const a=copy(body.address);customer.default_address=a;customer.addresses=[a,...(customer.addresses||[]).filter(x=>["line1","line2","line3","district","state","pincode"].some(k=>(x[k]||"")!==(a[k]||"")))].slice(0,10);}
+
     } else if (path === "/orders/mine") {
       if (!customer) throw new DemoError(401, "Customer login required."); result = copy(state.orders.filter(o => o.customer_id === customer.id));
     } else if (parts[0] === "orders" && parts[1]) {
       const order = get("orders", parts[1]); if (!customer || order.customer_id !== customer.id) throw new DemoError(403, "This is another sample customer's order.");
       result = parts[2] === "reorder" ? { items: linesFor(order.items, customer) } : copy(order);
     } else if (path === "/admin/dashboard") result = dashboard();
+    else if (path === "/admin/order-products") result={items:state.products.filter(p=>!p.deleted_at).map(copy)};
+    else if (path === "/admin/order-customers") result=pages(search(state.customers.filter(c=>c.status!=="deleted"),params.q).map(cleanCustomer),params);
     else if (path === "/admin/customers-pending-count") result = { count: state.customers.filter(c => c.status === "pending").length };
     else if (/^\/admin\/customers\/[^/]+\/360$/.test(path)) { if(method!=="GET")throw new DemoError(405,"Method not allowed");result=customer360(state,parts[2],params,DemoError); }
     else if (parts[0] === "admin" && parts[1] === "customers") result = customersApi(method, parts, params, body);
@@ -303,8 +307,12 @@ export function createDemoEngine(storage) {
     if (!id && method === "GET") return pages(search(state.orders.filter(o => (!params.status || o.status === params.status)), params.q), params);
     if (!id) { let c = state.customers.find(c => c.mobile === body.mobile); if (!c) { c = { id: uid("customer"), name: body.name, mobile: body.mobile, company_name: body.company_name, category: body.category || "doctor", status: "active", addresses: [] }; state.customers.push(c); } return makeOrder(body, c, true); }
     const order = get("orders", id), c = get("customers", order.customer_id);
-    if (method === "DELETE") { if(order.invoice || order.voided_invoices?.length || order.pending_items?.length)throw new DemoError(409,"Orders with invoice or pending-item history must be retained");state.orders = state.orders.filter(o => o.id !== id); return { deleted: true }; }
-    if(order.invoice&&(action==="status"||action==="dispatch"||(!action&&body.items)))throw new DemoError(409,"Void the posted invoice before changing this order");
+    if(method==="DELETE") throw new DemoError(409,"Cancel the order to retain its number");
+    if(action==="cancel"){
+      if(order.invoice){(order.voided_invoices ||= []).push({...order.invoice,status:"voided",reason:"Order cancelled"});delete order.invoice;delete order.invoice_key;}
+      order.status="cancelled";
+    }else if(order.status==="cancelled"&&method!=="GET")throw new DemoError(409,"Cancelled orders cannot be edited");
+    if(order.invoice&&((action==="status"&&body.status!=="delivered")||(!action&&body.items)))throw new DemoError(409,"Void the invoice before changing order items");
     if(action==="status"&&body.status==="closed")throw new DemoError(400,"Use Close order with an invoice number, date and amount");
     if (action === "offers") return Object.fromEntries(order.items.map(i => [i.variant_id, offerList({ id: i.variant_id, product_id: i.product_id }, c).map(s => ({ ...s, type: s.scheme_type, buy: s.buy_quantity, free: s.free_quantity, min: s.min_quantity }))]));
     if (action === "prev-pricing") return { items: order.items.map(i => ({ ...i, rate: i.unit_price, qty: i.qty })) };
@@ -313,7 +321,18 @@ export function createDemoEngine(storage) {
       const previous=order.dispatch||{}, cases=Number(body.cases??previous.cases), freight=body.freight||previous.freight||"to_pay";
       const transport=body.transport|| (body.transport_id?get("transports",body.transport_id).name:previous.transport);
       if(!Number.isInteger(cases)||cases<1||cases>100000||!transport||!["paid","to_pay"].includes(freight))throw new DemoError(400,"Choose a transport, valid cases and freight.");
-      order.dispatch={...previous,...copy(body),cases,freight,transport,transport_name:transport,dispatched_by:"Demo Admin",dispatched_at:previous.dispatched_at||today()};order.status="dispatched";
+      if(body.invoice_number||body.invoice_value){
+        const number=String(body.invoice_number||"").trim(),date=body.invoice_date,amt=Number(body.invoice_value),cents=Math.round(amt*100);
+        if(!number||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today().slice(0,10)||!Number.isSafeInteger(cents)||cents<=0||Math.abs(cents-amt*100)>0.0001)throw new DemoError(400,"Enter a valid invoice number, date and amount");
+        const key=(Number(date.slice(0,4))-(Number(date.slice(5,7))<4))+":"+number.toLowerCase();
+        if(state.orders.some(o=>o.id!==id&&o.invoice_key===key))throw new DemoError(409,"Invoice already used");
+        const old=order.invoice;
+        if(!old || old.invoice_number!==number || old.invoice_date!==date || old.amount_paise!==cents){
+          if(old)(order.voided_invoices ||= []).push({...old,status:"voided",reason:"Corrected in dispatch"});
+          order.invoice={id:uid("invoice"),invoice_number:number,invoice_date:date,amount_paise:cents,status:"posted",created_at:today()};order.invoice_key=key;
+        }
+      }
+      order.dispatch={...previous,...copy(body),cases,freight,transport,transport_name:transport,dispatched_by:"Demo Admin",dispatched_at:previous.dispatched_at||today()};if(!["closed","delivered"].includes(order.status))order.status="dispatched";
     }
     if (!action && method === "PUT") {
       if (body.items) { order.items = linesFor(body.items, c, true);order.pending_items=preparePending(order,order.items,uid,today);for(const line of order.items)if(line.out_of_stock)line.dispatch_qty=0;order.sales_value = money(order.items.reduce((n, i) => n + i.qty * i.unit_price, 0)); order.total_qty = order.items.reduce((n, i) => n + i.qty, 0); order.total_free = order.items.reduce((n, i) => n + i.free_qty, 0); order.total_dispatch = order.items.reduce((n,i)=>n+i.dispatch_qty,0);if(body.notify_out_of_stock)order.stock_notice_result=recordOosNotice(state,order,uid,today);}

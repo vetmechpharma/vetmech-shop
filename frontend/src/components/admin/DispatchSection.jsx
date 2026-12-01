@@ -29,7 +29,7 @@ export default function DispatchSection({ order, onDone }) {
   const ready = checklist.every((c) => c.ok);
 
   const dispatch = useMutation({
-    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, notify: true })).data,
+    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, expected_updated_at:order.updated_at, notify: true })).data,
     onSuccess: () => { onDone(); toast.success("Order dispatched — WhatsApp sent"); },
     onError: (e) => toast.error(apiError(e)),
   });
@@ -79,7 +79,7 @@ export default function DispatchSection({ order, onDone }) {
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>Mark order as dispatched?</AlertDialogTitle>
-            <AlertDialogDescription>This sends a WhatsApp notification to the customer and records the dispatch. You can add the LR number afterwards. Continue?</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogDescription>A completed invoice posts to the customer ledger. This sends a WhatsApp notification to the customer and records the dispatch. You can add the LR number afterwards. Continue?</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction className="bg-vm-green" onClick={() => dispatch.mutate()} data-testid="confirm-dispatch-yes">{dispatch.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Yes, Dispatch"}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
@@ -94,12 +94,12 @@ function DispatchedSummary({ order, onDone, transports }) {
   const [form, setForm] = useState({
     cases: d.cases ?? "", transport: d.transport ?? "", freight: d.freight ?? "to_pay",
     dispatch_date: d.dispatch_date ?? "", lr_number: d.lr_number ?? "",
-    invoice_number: d.invoice_number ?? "", invoice_value: d.invoice_value ?? "", invoice_date: d.invoice_date ?? "",
+    invoice_number: order.invoice?.invoice_number ?? d.invoice_number ?? "", invoice_value: order.invoice ? order.invoice.amount_paise/100 : d.invoice_value ?? "", invoice_date: order.invoice?.invoice_date ?? d.invoice_date ?? "",
   });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const update = useMutation({
-    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, cases: Number(form.cases), notify: false })).data,
+    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, expected_updated_at:order.updated_at, cases: Number(form.cases), notify: false })).data,
     onSuccess: () => { onDone(); setEdit(false); toast.success("Dispatch details updated"); },
     onError: (e) => toast.error(apiError(e)),
   });
