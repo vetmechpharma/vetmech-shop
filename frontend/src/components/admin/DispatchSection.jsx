@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Truck, Loader2, CheckCircle2, FileText, Save } from "lucide-react";
 import EnvelopePanel from "./EnvelopePanel";
 
-export default function DispatchSection({ order, onDone }) {
+export default function DispatchSection({ order, onDone, initialEdit=false }) {
   // Show the "Dispatched" summary only when a real dispatch record exists (cases + transport captured).
   // Setting status to "dispatched" via the dropdown alone must NOT lock editing.
   const hasDispatch = !!(order.dispatch && order.dispatch.cases && order.dispatch.transport);
@@ -35,7 +35,7 @@ export default function DispatchSection({ order, onDone }) {
   });
 
   if (hasDispatch) {
-    return <DispatchedSummary order={order} onDone={onDone} transports={transports} />;
+    return <DispatchedSummary initialEdit={initialEdit} order={order} onDone={onDone} transports={transports} />;
   }
 
   return (
@@ -88,9 +88,9 @@ export default function DispatchSection({ order, onDone }) {
   );
 }
 
-function DispatchedSummary({ order, onDone, transports }) {
+function DispatchedSummary({ order, onDone, transports, initialEdit }) {
   const d = order.dispatch || {};
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useState(initialEdit);
   const [form, setForm] = useState({
     cases: d.cases ?? "", transport: d.transport ?? "", freight: d.freight ?? "to_pay",
     dispatch_date: d.dispatch_date ?? "", lr_number: d.lr_number ?? "",

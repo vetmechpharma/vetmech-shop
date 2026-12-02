@@ -1,3 +1,4 @@
+import {Link} from "react-router-dom";
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -101,7 +102,7 @@ export default function AdminDispatchList() {
               : rows.length === 0 ? <TableRow><TableCell colSpan={8} className="text-center py-12 text-slate-400">No dispatches match these filters.</TableCell></TableRow>
                 : rows.map((r) => (
                   <TableRow key={r.id} data-testid={`dispatch-row-${r.order_number}`}>
-                    <TableCell><span className="font-heading font-bold text-vm-green">{r.order_number}</span><br /><span className="text-xs text-slate-400">{r.total_dispatch} units</span></TableCell>
+                    <TableCell><span className="font-heading font-bold text-vm-green">{r.order_number}</span><br /><span className="text-xs text-slate-400">{r.total_dispatch} units</span>{r.status!=="cancelled" && <Link className="block underline font-semibold mt-1" to={`/admin/orders?order_id=${encodeURIComponent(r.id)}&action=dispatch`}>Edit dispatch</Link>}</TableCell>
                     <TableCell><span className="font-medium text-vm-ink">{r.customer_name}</span><br /><span className="text-xs text-slate-400">{r.company_name || r.customer_mobile}</span></TableCell>
                     <TableCell className="text-sm">{r.city}{r.state ? `, ${r.state}` : ""}</TableCell>
                     <TableCell className="text-sm font-medium">{r.cases}</TableCell>

@@ -1,6 +1,6 @@
 import {deliveryAddresses} from "@/lib/deliveryAddresses.mjs";
 import LoadError from "@/components/LoadError";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {Link,useSearchParams} from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiError } from "@/lib/api";
@@ -27,6 +27,8 @@ export default function AdminOrders() {
   const [q, setQ] = useState("");
   const [params] = useSearchParams();
   const [detailId, setDetailId] = useState(params.get("order_id") || null);
+  const [action,setAction]=useState(params.get("action") || "view");
+  const openOrder=(id,mode)=>{setAction(mode);setDetailId(id);};
   const [createOpen, setCreateOpen] = useState(false);
   const delOrder = useMutation({ mutationFn: async (id) => (await api.post(`/admin/orders/${id}/cancel`)).data, onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-orders"] }); toast.success("Order cancelled"); }, onError: (e) => toast.error(apiError(e)) });
 
@@ -74,7 +76,10 @@ export default function AdminOrders() {
               : (data?.items || []).length === 0 ? <TableRow><TableCell colSpan={9} className="text-center py-10 text-slate-400">No orders found.</TableCell></TableRow>
               : data.items.map((o) => (
                 <TableRow key={o.id} data-testid={`order-row-${o.order_number}`}>
-                  <TableCell className="font-medium text-vm-green">{o.order_number}</TableCell>
+                  <TableCell className="font-medium text-vm-green">{o.order_number}{o.status!=="cancelled" && <div className="flex flex-wrap gap-1 mt-1">
+                    <Button size="sm" variant="outline" onClick={()=>openOrder(o.id,"edit")}>Edit order</Button>
+                    <Button size="sm" variant="outline" onClick={()=>openOrder(o.id,"dispatch")}>{o.dispatch?"Edit dispatch":"Prepare dispatch"}</Button>
+                  </div>}</TableCell>
                   <TableCell><span className="text-vm-ink">{o.customer_name}</span><br /><span className="text-xs text-slate-400">{o.customer_mobile}</span></TableCell>
                   <TableCell className="text-sm text-slate-500">{new Date(o.created_at).toLocaleDateString()}</TableCell>
                   <TableCell className="text-center">{o.total_qty}{o.total_free ? <span className="text-vm-accent text-xs"> +{o.total_free}</span> : ""}</TableCell>
@@ -83,7 +88,7 @@ export default function AdminOrders() {
                   <TableCell className="text-sm">{o.dispatch ? <span className={`text-xs font-semibold px-2 py-0.5 rounded ${o.dispatch.freight === "paid" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>{o.dispatch.freight === "paid" ? "Paid" : "To Pay"}</span> : <span className="text-slate-300">—</span>}</TableCell>
                   <TableCell className="text-sm text-slate-600">{o.invoice?.invoice_number || o.dispatch?.invoice_number || <span className="text-slate-300">—</span>}</TableCell>
                   <TableCell className="text-right whitespace-nowrap">
-                    <Button variant="ghost" size="icon" onClick={() => setDetailId(o.id)} aria-label={`View order ${o.order_number}`} data-testid={`view-order-${o.order_number}`}><Eye className="w-4 h-4" /></Button>
+                    <Button variant="ghost" size="icon" onClick={() => openOrder(o.id,"view")} aria-label={`View order ${o.order_number}`} data-testid={`view-order-${o.order_number}`}><Eye className="w-4 h-4" /></Button>
                     <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-red-500" disabled={o.status==="cancelled"} aria-label={`Cancel order ${o.order_number}`} data-testid={`delete-order-${o.order_number}`}>Cancel order</Button></AlertDialogTrigger>
                       <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Cancel order {o.order_number}? The order number will be kept and any posted invoice reversed.</AlertDialogTitle></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep order</AlertDialogCancel><AlertDialogAction className="bg-red-600" onClick={() => delOrder.mutate(o.id)}>Cancel order</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
                   </TableCell>
@@ -93,7 +98,7 @@ export default function AdminOrders() {
         </Table>
       </div>
 
-      {detailId && <OrderDetail key={detailId} id={detailId} onClose={() => setDetailId(null)} onChange={() => qc.invalidateQueries({ queryKey: ["admin-orders"] })} />}
+      {detailId && <OrderDetail key={detailId+action} action={action} id={detailId} onClose={() => setDetailId(null)} onChange={() => qc.invalidateQueries({ queryKey: ["admin-orders"] })} />}
       <CreateOrderDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["admin-orders"] })} />
     </div>
   );
@@ -169,7 +174,7 @@ function CreateOrderDialog({ open, onOpenChange, onCreated }) {
   );
 }
 
-function OrderDetail({ id, onClose, onChange }) {
+function OrderDetail({ id, action, onClose, onChange }) {
   const qc = useQueryClient();
   const { data: order } = useQuery({ queryKey: ["admin-order", id], queryFn: async () => (await api.get(`/admin/orders/${id}`)).data, enabled: !!id });
   const [notes, setNotes] = useState("");
@@ -215,13 +220,19 @@ function OrderDetail({ id, onClose, onChange }) {
     }));
     setUpdatePricing(false);
     setNotifyOos(true);
-    try { setOffers((await api.get(`/admin/orders/${id}/offers`)).data || {}); } catch { setOffers({}); }
     setEditMode(true);
+    try { setOffers((await api.get(`/admin/orders/${id}/offers`)).data || {}); } catch { setOffers({}); }
     try {
       const pp = (await api.get(`/admin/orders/${id}/prev-pricing`)).data;
       setPrevPricing(pp.prices || {});
     } catch { setPrevPricing({}); }
   };
+  const initialized=useRef(false);
+  useEffect(()=>{
+    if (!order || initialized.current) return;
+    initialized.current=true;
+    if(action==="edit" && !order.invoice && order.status!=="cancelled") startEdit();
+  });
   const setRow = (i, k, v) => setRows((rs) => rs.map((r, ri) => ri === i ? { ...r, [k]: v } : r));
 
   return (
@@ -231,6 +242,8 @@ function OrderDetail({ id, onClose, onChange }) {
           <>
             <SheetHeader><SheetTitle className="font-heading text-vm-green">{order.order_number}</SheetTitle></SheetHeader>
             <div className="mt-4 space-y-5 text-sm">
+              {action==="dispatch" && order.status!=="cancelled" && <DispatchSection key={order.id+String(!!order.dispatch)} initialEdit order={order} onDone={()=>{qc.invalidateQueries({queryKey:["admin-order",id]});qc.invalidateQueries({queryKey:["dispatches"]});onChange();}}/>}
+              {action==="edit" && order.status!=="cancelled" && <OrderAddressEditor order={order} onDone={()=>{qc.invalidateQueries({queryKey:["admin-order",id]});onChange();}}/>}
               <div>
                 <Label>Order Status</Label>
                 <Select value={order.status} disabled={order.status==="cancelled" || order.status==="closed"} onValueChange={(v) => setStatus.mutate(v)}>
@@ -325,7 +338,7 @@ function OrderDetail({ id, onClose, onChange }) {
                 )}
               </div>
 
-              {order.status!=="cancelled"&&<DispatchSection key={order.id + (order.dispatch?.dispatched_at || "-p") + (order.invoice?.id || "")} order={order} onDone={() => { qc.invalidateQueries({ queryKey: ["admin-order", id] }); onChange(); }} />}
+              {action!=="dispatch"&&order.status!=="cancelled"&&<DispatchSection key={order.id + (order.dispatch?.dispatched_at || "-p") + (order.invoice?.id || "")} order={order} onDone={() => { qc.invalidateQueries({ queryKey: ["admin-order", id] }); onChange(); }} />}
               {order.status==="cancelled"&&order.dispatch&&<EnvelopePanel standalone order={order} dispatch={order.dispatch||{}} onDone={()=>{qc.invalidateQueries({queryKey:["admin-order",id]});onChange();}}/>}
               {order.invoice && <OrderInvoicePanel key={order.id+"-"+(order.invoice?.id||"open")} order={order} onDone={onChange}/>}
 
@@ -349,4 +362,17 @@ function OrderDetail({ id, onClose, onChange }) {
       </SheetContent>
     </Sheet>
   );
+}
+
+function OrderAddressEditor({order,onDone}){
+  const [address,setAddress]=useState(()=>({...order.address})), [busy,setBusy]=useState(false);
+  return <form className="space-y-2 border rounded p-3" onSubmit={async e=>{
+    e.preventDefault();setBusy(true);
+    try{await api.put(`/admin/orders/${order.id}`,{address});onDone();toast.success("Delivery address saved");}
+    catch(err){toast.error(apiError(err));}finally{setBusy(false);}
+  }}><h3 className="font-bold">Edit order · Delivery address</h3>
+    {order.invoice && <p>Items and prices are locked while the invoice is posted. To change them, void the invoice first. Transport and invoice details can be corrected in Edit dispatch.</p>}
+    {Object.entries({line1:"Address",line2:"Address line 2",line3:"Address line 3",district:"District",state:"State",pincode:"PIN code"}).map(([key,label])=><label className="block" key={key}>{label}<Input required={["line1","state","pincode"].includes(key)} pattern={key==="pincode"?"[0-9]{6}":undefined} value={address[key]||""} onChange={e=>setAddress({...address,[key]:e.target.value})}/></label>)}
+    <Button disabled={busy} type="submit">Save delivery address</Button>
+  </form>;
 }
