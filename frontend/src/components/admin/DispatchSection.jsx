@@ -10,11 +10,23 @@ import { toast } from "sonner";
 import { Truck, Loader2, CheckCircle2, FileText, Save } from "lucide-react";
 import EnvelopePanel from "./EnvelopePanel";
 
+function guard(order) {
+  return order.dispatch_version ? {expected_dispatch_version:order.dispatch_version} : {expected_updated_at:order.updated_at};
+}
+function conflictToast(error) {
+  if (error.response?.status===409 && /changed|refresh/i.test(apiError(error))) {
+    toast.error("The order changed. Reload to review the latest details; unsaved changes will be discarded.", {
+      duration: Infinity, action:{label:"Reload",onClick:()=>window.location.reload()}
+    });
+  } else toast.error(apiError(error));
+}
+
 export default function DispatchSection({ order, onDone, initialEdit=false }) {
   // Show the "Dispatched" summary only when a real dispatch record exists (cases + transport captured).
   // Setting status to "dispatched" via the dropdown alone must NOT lock editing.
   const hasDispatch = !!(order.dispatch && order.dispatch.cases && order.dispatch.transport);
   const [form, setForm] = useState(order.dispatch || order.dispatch_preparation || { cases: "", transport: "", freight: "to_pay", dispatch_date: new Date().toISOString().slice(0, 10), invoice_number: "", invoice_value: "", invoice_date: new Date().toISOString().slice(0, 10), remarks: "" });
+  const [baseline]=useState(()=>guard(order));
   const [envPrinted, setEnvPrinted] = useState(false);
   const set = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setEnvPrinted(false); };
   const { data: transports } = useQuery({ queryKey: ["transports"], queryFn: async () => (await api.get("/admin/transports")).data });
@@ -29,9 +41,9 @@ export default function DispatchSection({ order, onDone, initialEdit=false }) {
   const ready = checklist.every((c) => c.ok);
 
   const dispatch = useMutation({
-    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, expected_updated_at:order.updated_at, notify: true })).data,
+    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, ...baseline, notify: true })).data,
     onSuccess: () => { onDone(); toast.success("Order dispatched — WhatsApp sent"); },
-    onError: (e) => toast.error(apiError(e)),
+    onError: conflictToast,
   });
 
   if (hasDispatch) {
@@ -51,6 +63,7 @@ export default function DispatchSection({ order, onDone, initialEdit=false }) {
           <Select value={form.freight} onValueChange={(v) => set("freight", v)}><SelectTrigger data-testid="dispatch-freight"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="to_pay">To Pay</SelectItem><SelectItem value="paid">Paid</SelectItem></SelectContent></Select>
         </div>
+        <div><Label className="text-xs">Freight amount ₹</Label><Input aria-label="Freight amount in rupees" type="number" min="0" step="0.01" value={form.freight_amount ?? ""} onChange={e=>set("freight_amount",e.target.value)} placeholder="Enter when known" /></div>
         <div><Label className="text-xs">Dispatch Date</Label><Input type="date" value={form.dispatch_date} onChange={(e) => set("dispatch_date", e.target.value)} data-testid="dispatch-date" /></div>
         <div><Label className="text-xs">Invoice No.</Label><Input value={form.invoice_number} onChange={(e) => set("invoice_number", e.target.value)} data-testid="dispatch-invoice-no" /></div>
         <div><Label className="text-xs">Invoice Value ₹</Label><Input type="number" value={form.invoice_value} onChange={(e) => set("invoice_value", e.target.value)} data-testid="dispatch-invoice-value" /></div>
@@ -91,31 +104,34 @@ export default function DispatchSection({ order, onDone, initialEdit=false }) {
 function DispatchedSummary({ order, onDone, transports, initialEdit }) {
   const d = order.dispatch || {};
   const [edit, setEdit] = useState(initialEdit);
-  const [form, setForm] = useState({
+  const initialForm = () => ({
     cases: d.cases ?? "", transport: d.transport ?? "", freight: d.freight ?? "to_pay",
-    dispatch_date: d.dispatch_date ?? "", lr_number: d.lr_number ?? "",
+    freight_amount: d.freight_amount ?? "", dispatch_date: d.dispatch_date ?? "", lr_number: d.lr_number ?? "",
     invoice_number: order.invoice?.invoice_number ?? d.invoice_number ?? "", invoice_value: order.invoice ? order.invoice.amount_paise/100 : d.invoice_value ?? "", invoice_date: order.invoice?.invoice_date ?? d.invoice_date ?? "",
   });
+  const [form,setForm]=useState(initialForm);
+  const [baseline,setBaseline]=useState(()=>guard(order));
+  const beginEdit=()=>{setForm(initialForm());setBaseline(guard(order));setEdit(true);};
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const update = useMutation({
-    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, expected_updated_at:order.updated_at, cases: Number(form.cases), notify: false })).data,
+    mutationFn: async () => (await api.post(`/admin/orders/${order.id}/dispatch`, { ...form, ...baseline, cases: Number(form.cases), notify: false })).data,
     onSuccess: () => { onDone(); setEdit(false); toast.success("Dispatch details updated"); },
-    onError: (e) => toast.error(apiError(e)),
+    onError: conflictToast,
   });
 
   return (
     <div className="border border-vm-green/30 bg-vm-green/5 rounded-xl p-4" data-testid="dispatch-summary">
       <div className="flex items-center justify-between">
         <p className="font-heading font-bold text-vm-green flex items-center gap-2"><Truck className="w-5 h-5" /> Dispatched</p>
-        {!edit && <Button size="sm" variant="outline" onClick={() => setEdit(true)} data-testid="edit-dispatch">Edit</Button>}
+        {!edit && <Button size="sm" variant="outline" onClick={beginEdit} data-testid="edit-dispatch">Edit</Button>}
       </div>
 
       {!edit ? (
         <>
           <div className="grid grid-cols-2 gap-2 mt-3 text-sm">
             <span>Cases: <b>{d.cases}</b></span><span>Transport: <b>{d.transport}</b></span>
-            <span>Freight: <b>{d.freight === "paid" ? "Paid" : "To Pay"}</b></span><span>Date: <b>{d.dispatch_date}</b></span>
+            <span>Freight: <b>{d.freight === "paid" ? "Paid" : "To Pay"} · {d.freight_amount == null ? "Amount not recorded" : "₹"+d.freight_amount}</b></span><span>Date: <b>{d.dispatch_date}</b></span>
             <span>LR: <b>{d.lr_number || "—"}</b></span><span>Invoice: <b>{d.invoice_number || "—"}</b></span>
             <span>Inv. Value: <b>{d.invoice_value ? `₹${d.invoice_value}` : "—"}</b></span><span>By: <b>{d.dispatched_by}</b></span>
           </div>
@@ -132,7 +148,8 @@ function DispatchedSummary({ order, onDone, transports, initialEdit }) {
             <div><Label className="text-xs">Freight</Label>
               <Select value={form.freight} onValueChange={(v) => set("freight", v)}><SelectTrigger data-testid="edit-freight"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="to_pay">To Pay</SelectItem><SelectItem value="paid">Paid</SelectItem></SelectContent></Select></div>
-            <div><Label className="text-xs">Dispatch Date</Label><Input type="date" value={form.dispatch_date} onChange={(e) => set("dispatch_date", e.target.value)} /></div>
+            <div><Label className="text-xs">Freight amount ₹</Label><Input aria-label="Freight amount in rupees" type="number" min="0" step="0.01" value={form.freight_amount ?? ""} onChange={e=>set("freight_amount",e.target.value)} placeholder="Enter when known" /></div>
+        <div><Label className="text-xs">Dispatch Date</Label><Input type="date" value={form.dispatch_date} onChange={(e) => set("dispatch_date", e.target.value)} /></div>
             <div><Label className="text-xs">LR / Tracking No.</Label><Input value={form.lr_number} onChange={(e) => set("lr_number", e.target.value)} data-testid="post-lr" /></div>
             <div><Label className="text-xs">Invoice No.</Label><Input value={form.invoice_number} onChange={(e) => set("invoice_number", e.target.value)} data-testid="post-invoice-no" /></div>
             <div><Label className="text-xs">Invoice Value ₹</Label><Input type="number" value={form.invoice_value} onChange={(e) => set("invoice_value", e.target.value)} data-testid="post-invoice-value" /></div>

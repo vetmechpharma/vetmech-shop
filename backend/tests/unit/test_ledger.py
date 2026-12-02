@@ -199,3 +199,45 @@ async def test_dispatch_correction_and_cancel_preserve_one_number_and_net_debit(
     assert len(final["voided_invoices"]) == 2 and ledger(client)["summary"]["balance_paise"] == 0
     assert client.get("/api/admin/order-customers?q=alice",headers=ADMIN).json()["items"][0]["id"] == "alice"
     assert client.get("/api/admin/order-customers?q=9000000000",headers=ADMIN).json()["items"][0]["name"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_edit_ignores_notes_but_rejects_stale_invoice_and_lr(client, database):
+    await seed(database)
+    url = "/api/admin/orders/o1"
+    def version():
+        return client.get(url, headers=ADMIN).json()["dispatch_version"]
+    def save(token, **changes):
+        return client.post(url+"/dispatch", headers=ADMIN, json={
+            "cases": 2, "transport": "MSS", "invoice_number": "VMP548",
+            "invoice_date": DAY, "invoice_value": "254885",
+            "expected_dispatch_version": token, **changes})
+    before = version()
+    assert save(before).status_code == 200
+    editing = version()
+    await database.orders.update_one({"id":"o1"},{"$set":{"updated_at":"later","internal_notes":"Keep me"}})
+    assert save(editing,lr_number="3212143").status_code == 200
+    assert save(editing,lr_number="obsolete").status_code == 409
+    latest = version()
+    assert save(latest,lr_number="3212143",invoice_value="240000").status_code == 200
+    assert save(latest,lr_number="obsolete").status_code == 409
+    row = client.get(url,headers=ADMIN).json()
+    assert row["internal_notes"] == "Keep me" and row["dispatch"]["lr_number"] == "3212143"
+    assert ledger(client)["summary"]["balance_paise"] == 24000000
+
+
+@pytest.mark.asyncio
+async def test_dispatch_freight_correction_is_separate_from_invoice(client, database):
+    await seed(database)
+    url = "/api/admin/orders/o1/dispatch"
+    draft = dict(cases=1, transport="MSS", invoice_number="FR17", invoice_value="100",
+                 invoice_date=DAY, dispatch_date=DAY, freight="to_pay")
+    for mode, amount in [("to_pay", "49.25"), ("paid", "0")]:
+        response = client.post(url, json={**draft, "freight": mode, "freight_amount": amount}, headers=ADMIN)
+        assert response.status_code == 200
+        report = client.get("/api/admin/dispatches", params={"q":"FR17", "date_from":DAY,
+                            "date_to":DAY, "freight":mode}, headers=ADMIN).json()
+        assert report["count"] == 1
+        assert float(report["items"][0]["freight_amount"]) == float(amount)
+        assert ledger(client)["summary"]["balance_paise"] == 10000
+    assert client.post(url, json={**draft, "freight_amount":"-1"}, headers=ADMIN).status_code == 400

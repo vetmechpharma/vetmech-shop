@@ -1,3 +1,6 @@
+from decimal import Decimal
+import hashlib
+import json
 import re
 from pymongo.errors import DuplicateKeyError
 from pydantic import ValidationError
@@ -304,12 +307,18 @@ async def admin_orders(status: Optional[str] = None, q: Optional[str] = None,
     return await paginate(db.orders, query, page, limit)
 
 
+def dispatch_version(order):
+    # Transport changes and invoice replacements invalidate the dispatch editor.
+    state = [order.get("dispatch"), (order.get("invoice") or {}).get("id")]
+    return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+
+
 @router.get("/admin/orders/{oid}")
 async def admin_order(oid: str, admin=Depends(require_module("orders"))):
     order = await db.orders.find_one({"id": oid}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Not found")
-    return order
+    return {**order, "dispatch_version": dispatch_version(order)}
 
 
 @router.get("/admin/orders/{oid}/prev-pricing")
@@ -751,17 +760,18 @@ async def dispatch_register(transport: Optional[str] = None, freight: Optional[s
     if q:
         import re as _re
         rx = {"$regex": _re.escape(q), "$options": "i"}
-        query["$or"] = [{"order_number": rx}, {"customer_name": rx}, {"dispatch.lr_number": rx}]
-    orders = await db.orders.find(query, {"_id": 0}).sort("dispatch.dispatched_at", -1).to_list(2000)
+        query["$or"] = [{"order_number": rx}, {"customer_name": rx}, {"dispatch.lr_number": rx}, {"dispatch.invoice_number": rx}]
+    fields = {k: 1 for k in ("id", "order_number", "customer_name", "company_name", "customer_mobile", "address", "dispatch", "total_dispatch", "status")}
+    orders = db.orders.find(query, {**fields, "_id": 0}).sort("dispatch.dispatched_at", -1)
     rows = []
-    for o in orders:
+    async for o in orders:
         d = o.get("dispatch", {})
         rows.append({
             "id": o["id"], "order_number": o.get("order_number"), "customer_name": o.get("customer_name"),
             "company_name": o.get("company_name", ""), "customer_mobile": o.get("customer_mobile"),
             "city": (o.get("address") or {}).get("district", ""), "state": (o.get("address") or {}).get("state", ""),
             "cases": d.get("cases"), "transport": d.get("transport"), "freight": d.get("freight"),
-            "lr_number": d.get("lr_number"), "invoice_number": d.get("invoice_number", ""),
+            "freight_amount": d.get("freight_amount"), "lr_number": d.get("lr_number"), "invoice_number": d.get("invoice_number", ""),
             "invoice_value": d.get("invoice_value"), "invoice_date": d.get("invoice_date", ""),
             "dispatch_date": d.get("dispatch_date"),
             "dispatched_by": d.get("dispatched_by"), "total_dispatch": o.get("total_dispatch"),
@@ -779,7 +789,10 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
         raise HTTPException(404, "Not found")
     if order["status"] == "cancelled" or (order.get("invoice") and not body):
         raise HTTPException(409, "Cannot apply this dispatch update")
-    if body.get("expected_updated_at") and body["expected_updated_at"] != order.get("updated_at"):
+    if "expected_dispatch_version" in body:
+        if body["expected_dispatch_version"] != dispatch_version(order):
+            raise HTTPException(409, "Dispatch or invoice details changed. Reload the latest details before saving.")
+    elif body.get("expected_updated_at") and body["expected_updated_at"] != order.get("updated_at"):
         raise HTTPException(409, "Order changed. Refresh before editing dispatch.")
     current = order.get("invoice") or {}
     cases = body.get("cases")
@@ -791,9 +804,19 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
     if not transport:
         raise HTTPException(400, "Transport is required")
     prev = order.get("dispatch") or {}
+    mode = body.get("freight", prev.get("freight", "to_pay"))
+    if mode not in ("paid", "to_pay"):
+        raise HTTPException(400, "Choose Paid or To Pay")
+    amount = body.get("freight_amount", prev.get("freight_amount"))
+    if amount not in (None, ""):
+        if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,2})?", str(amount)):
+            raise HTTPException(400, "Enter a non-negative freight amount with up to two decimals")
+        amount = format(Decimal(str(amount)), ".2f")
+    else:
+        amount = None
     dispatch = {
         "cases": int(cases), "transport": transport,
-        "freight": body.get("freight", "to_pay"), "lr_number": lr,
+        "freight": mode, "freight_amount": amount, "lr_number": lr,
         "invoice_number": (body.get("invoice_number") or prev.get("invoice_number") or "").strip(),
         "invoice_value": body.get("invoice_value") if body.get("invoice_value") not in (None, "") else prev.get("invoice_value"),
         "invoice_date": body.get("invoice_date") or prev.get("invoice_date") or "",
@@ -803,12 +826,12 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
         "dispatched_at": prev.get("dispatched_at") or now_iso(),
     }
     if already:
-        add_order_activity(order, f"Updated dispatch details · LR {lr or '—'} · Invoice {dispatch['invoice_number'] or '—'}", admin["name"])
+        activity = add_order_activity(order, f"Updated dispatch details · LR {lr or '—'} · Invoice {dispatch['invoice_number'] or '—'}", admin["name"])
     else:
-        add_order_activity(order, f"Dispatched via {transport} · {dispatch['cases']} case(s) · LR {lr or '—'} · Freight {dispatch['freight']}", admin["name"])
+        activity = add_order_activity(order, f"Dispatched via {transport} · {dispatch['cases']} case(s) · LR {lr or '—'} · Freight {dispatch['freight']}", admin["name"])
     changes = {"status": order["status"] if order["status"] in ("closed", "delivered") else "dispatched",
-               "dispatch": dispatch, "updated_at": now_iso(), "activity": order["activity"]}
-    update = {"$set": changes}
+               "dispatch": dispatch, "updated_at": now_iso()}
+    update = {"$set": changes, "$push": {"activity": activity}}
     if current and not (prev.get("invoice_number") or body.get("invoice_number")):
         dispatch.update(invoice_number=current["invoice_number"], invoice_date=current["invoice_date"],
                         invoice_value=current["amount_paise"] / 100)
@@ -823,9 +846,9 @@ async def dispatch_order(oid: str, body: dict = Body(...), admin=Depends(require
             changes["invoice_key"] = f"{year}:{bill.invoice_number.casefold()}"
             changes["invoice"] = {**values, "id": new_id(), "status": "posted", "created_at": now_iso(), "created_by": admin["id"]}
             if current:
-                update["$push"] = {"voided_invoices": {**current, "status": "voided", "reason": "Corrected in dispatch", "voided_at": now_iso(), "voided_by": admin["id"]}}
+                update["$push"]["voided_invoices"] = {**current, "status": "voided", "reason": "Corrected in dispatch", "voided_at": now_iso(), "voided_by": admin["id"]}
     try:
-        changed = await db.orders.update_one({"id": oid, "updated_at": order.get("updated_at"), "status":order["status"]}, update)
+        changed = await db.orders.update_one({"id": oid, "dispatch": order.get("dispatch"), "invoice.id": current.get("id"), "status": order["status"]}, update)
     except DuplicateKeyError:
         raise HTTPException(409, "Invoice number already used in this financial year")
     if not changed.matched_count:
