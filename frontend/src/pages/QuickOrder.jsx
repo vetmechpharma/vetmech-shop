@@ -2,7 +2,7 @@ import LoadError from "@/components/LoadError";
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api } from "@/lib/api";
+import { api, mediaUrl } from "@/lib/api";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import SEO from "@/components/SEO";
@@ -23,12 +23,13 @@ function OfferChip({ o }) {
 
 function Row({ p, v, addItem, loggedIn }) {
   const [qty, setQty] = useState(v.min_order_qty || 1);
+  const photo = v.images?.find(Boolean) || p.image || p.images?.find(Boolean);
   const schemes = v.active_schemes || [];
   const unavailable = p.badges?.out_of_stock || v.stock_status === "out_of_stock";
   const add = () => { if (unavailable) return; addItem(v.id, qty, { name: p.name, pack: v.pack_size }); toast.success(`Added ${qty} × ${p.name}`); };
   return (
     <div className="flex items-center gap-3 py-3 px-3 md:px-4 border-b border-vm-border hover:bg-vm-bg/60 transition-colors" data-testid={`qo-row-${v.id}`}>
-      <img src={p.image || "/placeholder.png"} alt={p.name} className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0 hidden sm:block" />
+      {photo && <img src={mediaUrl(photo)} alt={[p.name, v.pack_size, v.unit].filter(Boolean).join(" ")} loading="lazy" className="w-8 h-8 sm:w-12 sm:h-12 rounded-lg object-contain bg-white shrink-0" />}
       <div className="flex-1 min-w-0">
         <Link to={`/shop/products/${p.slug}`} className="font-medium text-vm-ink hover:text-vm-green truncate block">{p.name}</Link>
         <p className="text-xs text-slate-500">{v.pack_size} {v.unit}{p.brand_name ? ` · ${p.brand_name}` : ""}</p>
