@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, apiError } from "@/lib/api";
@@ -11,6 +12,7 @@ import { toast } from "sonner";
 import { Loader2, ArrowRight } from "lucide-react";
 
 export default function AuthDialog({ open, onOpenChange, onLoggedIn, initialMobile = "", notice }) {
+  const { registerLink } = useCustomerAuthLinks();
   const { loginWithToken } = useAuth();
   const navigate = useNavigate();
   const [mobile, setMobile] = useState(initialMobile);
@@ -55,7 +57,7 @@ export default function AuthDialog({ open, onOpenChange, onLoggedIn, initialMobi
       </form>
       <p className="text-sm text-slate-500">Need a password or forgot it? <button type="button" className="text-vm-green font-semibold hover:underline" onClick={() => { close(); navigate("/contact"); }}>Contact VETMECH</button> for a reset.</p>
       <p className="text-sm text-center text-slate-500 border-t pt-4">New customer? <button type="button" className="text-vm-green font-semibold hover:underline"
-        onClick={() => { close(); navigate("/register"); }} data-testid="auth-goto-register">Create an account</button></p>
+        onClick={() => { close(); navigate(registerLink); }} data-testid="auth-goto-register">Create an account</button></p>
     </DialogContent>
   </Dialog>;
 }

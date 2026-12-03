@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import CompanyLinks from "@/components/CompanyLinks";
 import Brand from "@/components/corporate/Brand";
 import React, { useState } from "react";
@@ -27,6 +28,7 @@ const NAV = [
 ];
 
 export default function Header() {
+  const { accountLink } = useCustomerAuthLinks();
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { count } = useCart();
@@ -109,7 +111,7 @@ export default function Header() {
               <ShoppingCart className="w-5 h-5" />
               {count > 0 && <span className="absolute -top-0.5 -right-0.5 bg-vm-accent text-white text-[10px] w-4 h-4 grid place-items-center rounded-full">{count}</span>}
             </Button>
-            <Button variant="ghost" size="icon" onClick={() => navigate("/account")} data-testid="account-button" aria-label="Account">
+            <Button variant="ghost" size="icon" onClick={() => navigate(accountLink)} data-testid="account-button" aria-label="Account">
               <User className="w-5 h-5" />
             </Button>
             <Link to="/quick-order" className="hidden md:block">
@@ -138,7 +140,7 @@ export default function Header() {
                       ? <a key={`${n.to}-${n.label}`} href={n.to} target="_blank" rel="noreferrer" className="px-3 py-2.5 rounded-md hover:bg-vm-bg text-slate-700">{n.label}</a>
                       : <Link key={`${n.to}-${n.label}`} to={n.to} onClick={() => setMobileOpen(false)} className="px-3 py-2.5 rounded-md hover:bg-vm-bg text-slate-700">{n.label}</Link>
                   ))}
-                  <Link to="/account" onClick={() => setMobileOpen(false)} className="px-3 py-2.5 rounded-md hover:bg-vm-bg text-slate-700">{customer ? "My Account" : "Login"}</Link>
+                  <Link to={accountLink} onClick={() => setMobileOpen(false)} className="px-3 py-2.5 rounded-md hover:bg-vm-bg text-slate-700">{customer ? "My Account" : "Login"}</Link>
                 </div>
               </SheetContent>
             </Sheet>

@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import React, { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,6 +64,7 @@ function computeUpsellFE(schemes, qty, currentFree, baseRate, currentNet) {
 }
 
 export default function ProductDetail() {
+  const { accountLink, registerLink } = useCustomerAuthLinks();
   const { slug } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -208,9 +210,9 @@ export default function ProductDetail() {
               <p className="text-sm text-slate-600 mt-1">Your special B2B rates, quantity offers and ordering are available only to registered partners. It's quick — create your account and start ordering.</p>
               <div className="mt-4 flex flex-wrap gap-3">
                 <Button size="lg" className="bg-vm-green hover:bg-vm-greenhover" data-testid="detail-register-btn"
-                        onClick={() => navigate(`/register?redirect=${encodeURIComponent(`/shop/products/${slug}`)}`)}>Create Account</Button>
+                        onClick={() => navigate(registerLink)}>Create Account</Button>
                 <Button size="lg" variant="outline" className="border-vm-green text-vm-green" data-testid="detail-login-btn"
-                        onClick={() => navigate(`/account?redirect=${encodeURIComponent(`/shop/products/${slug}`)}`)}>Login</Button>
+                        onClick={() => navigate(accountLink)}>Login</Button>
               </div>
             </div>
           ) : baseRate == null && bestOffer?.kind !== "price" ? (

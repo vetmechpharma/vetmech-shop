@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useCart } from "@/context/CartContext";
@@ -6,6 +7,7 @@ import SearchModal from "./SearchModal";
 import { Home, Package, Search, ShoppingCart, User, Zap } from "lucide-react";
 
 export default function MobileNav() {
+  const { accountLink } = useCustomerAuthLinks();
   const { pathname } = useLocation();
   const { count } = useCart();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -36,7 +38,7 @@ export default function MobileNav() {
         {item("/shop", Package, "Shop")}
         {item(null, Search, "Search", 0, () => setSearchOpen(true))}
         {item("/cart", ShoppingCart, "Cart", count)}
-        {item("/account", User, "Account")}
+        {item(accountLink, User, "Account")}
         <Link to="/shop/quick-order"
            className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-1.5 ${pathname === "/shop/quick-order" ? "text-vm-green" : "text-vm-accent"}`} data-testid="mobilenav-quick-order">
           <Zap className="w-5 h-5" />

@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -19,9 +20,10 @@ import { User, Package, RotateCcw, LogOut, MapPin, ShoppingCart, Wallet } from "
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 export default function Account() {
+  const { registerLink } = useCustomerAuthLinks();
   const { customer, loading, logout } = useAuth();
-  const { state } = useLocation();
-  const [authOpen, setAuthOpen] = useState(!!state?.showLogin);
+  const { state, search } = useLocation();
+  const [authOpen, setAuthOpen] = useState(!!state?.showLogin || !!new URLSearchParams(search).get("redirect"));
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const redirect = params.get("redirect") ? safeReturnPath(params.get("redirect")) : null;
@@ -49,7 +51,7 @@ export default function Account() {
             <h1 className="font-heading text-3xl font-bold text-vm-ink">Welcome back</h1>
             <p className="text-slate-500 mt-2 text-lg">Sign in with your mobile number and password to view your pricing and orders.</p>
             <Button size="lg" className="mt-6 w-full bg-vm-green hover:bg-vm-greenhover" onClick={() => setAuthOpen(true)} data-testid="account-login-btn">Login</Button>
-            <p className="text-sm text-slate-500 mt-4">New customer? <Link to="/register" className="text-vm-green font-semibold hover:underline">Create an account</Link></p>
+            <p className="text-sm text-slate-500 mt-4">New customer? <Link to={registerLink} className="text-vm-green font-semibold hover:underline">Create an account</Link></p>
           </div>
         </div>
         <AuthDialog initialMobile={state?.mobile || ""} notice={state?.registrationMessage} open={authOpen} onOpenChange={setAuthOpen} onLoggedIn={() => {}} />

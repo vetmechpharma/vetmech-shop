@@ -8,3 +8,10 @@ export function safeReturnPath(value, fallback = "/shop") {
   return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !/[\\\s]/.test(value)
     ? value : fallback;
 }
+
+export function customerAuthPath({ pathname, search = "", hash = "" }, destination = "/account") {
+  const authPage = ["/account", "/register"].includes(pathname.replace(/\/+$/, ""));
+  const target = safeReturnPath(authPage ? new URLSearchParams(search).get("redirect") : pathname + search + hash, null);
+  return target && !/^\/(?:account|register|admin)(?:[/?#]|$)/i.test(target)
+    ? destination + "?redirect=" + encodeURIComponent(target) : destination;
+}

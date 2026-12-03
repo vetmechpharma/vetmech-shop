@@ -1,3 +1,4 @@
+import { useCustomerAuthLinks } from "@/hooks/useCustomerAuthLinks";
 import LoadError from "@/components/LoadError";
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -65,6 +66,7 @@ function Row({ p, v, addItem, loggedIn }) {
 }
 
 export default function QuickOrder() {
+  const { accountLink } = useCustomerAuthLinks();
   const { addItem, count, setOpen, calc } = useCart();
   const { customer, loading: authLoading } = useAuth();
   const estValue = (calc?.items || []).reduce((a, l) => a + (l.unit_price || 0) * (l.qty || 0), 0);
@@ -93,7 +95,7 @@ export default function QuickOrder() {
 
       {!customer && (
         <div className="flex items-center gap-2 text-sm bg-vm-accent/10 border border-vm-accent/30 rounded-lg px-4 py-2.5 mb-4 text-vm-ink" data-testid="qo-login-banner">
-          <Lock className="w-4 h-4 text-vm-accent" /> Prices and offers are shown after login. <Link to="/account" className="font-semibold text-vm-green hover:underline">Login</Link>
+          <Lock className="w-4 h-4 text-vm-accent" /> Prices and offers are shown after login. <Link to={accountLink} className="font-semibold text-vm-green hover:underline">Login</Link>
         </div>
       )}
 
