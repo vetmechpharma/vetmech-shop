@@ -67,7 +67,7 @@ async def resolve_cart(items, customer=None):
             "offer_source": pl["offer_source"],
             "gst_percent": variant.get("gst_percent", 0),
             "gst_inclusive": variant.get("gst_inclusive", True),
-            "stock_status": variant.get("stock_status", "in_stock"),
+            "stock_status": "out_of_stock" if (product.get("badges") or {}).get("out_of_stock") else variant.get("stock_status", "in_stock"),
             "qty": qty,
             "scheme_id": pl["scheme_id"],
             "scheme_label": pl["scheme_label"],
@@ -181,6 +181,10 @@ async def create_order(body: CheckoutBody, request: Request, customer=Depends(ge
     lines = await resolve_cart([i.model_dump() for i in body.items], cust)
     if not lines:
         raise HTTPException(status_code=400, detail="Cart is empty")
+    unavailable = [line for line in lines if line["stock_status"] == "out_of_stock"]
+    if unavailable:
+        packs = ", ".join(f"{line['product_name']} {line['pack_size']}".strip() for line in unavailable)
+        raise HTTPException(409, f"Out of stock: {packs}. Remove from your cart before ordering.")
     pending_reorders = await pending_reorder_links(db, cust["id"], body.pending_item_ids, lines)
     order_no = await next_order_number(db)
     total_qty = sum(l["qty"] for l in lines)
@@ -279,7 +283,10 @@ async def reorder(oid: str, customer=Depends(get_current_customer)):
         raise HTTPException(status_code=404, detail="Order not found")
     items = [{"variant_id": l["variant_id"], "qty": l["qty"]} for l in order.get("items", [])]
     lines = await resolve_cart(items, customer)
-    return {"items": lines}
+    available = [line for line in lines if line["stock_status"] != "out_of_stock"]
+    if not available:
+        raise HTTPException(409, "No packs from this order are currently available")
+    return {"items": available, "skipped": len(lines)-len(available)}
 
 
 # =============== ADMIN ORDERS ===============

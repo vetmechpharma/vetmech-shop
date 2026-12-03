@@ -74,7 +74,7 @@ function Dashboard({ customer, logout }) {
         setReorderData(data.items);
       } else {
         replaceCart(data.items);
-        toast.success("Previous order added to cart");
+        toast.success(data.skipped ? "Available packs added. Out-of-stock packs were skipped." : "Previous order added to cart");
         navigate("/cart");
       }
     } catch { toast.error("Could not reorder"); }

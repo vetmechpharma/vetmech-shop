@@ -59,6 +59,8 @@ async def list_pending_items(database, customer_id=None, history=False):
     available = {}
     async for product in database.products.find({"active": True, "variants.id": {"$in": vids}}, {"_id": 0}):
         for variant in product.get("variants", []):
+            if (product.get("badges") or {}).get("out_of_stock") or variant.get("stock_status") == "out_of_stock":
+                continue
             available[variant["id"]] = {"product_id": product["id"], "slug": product.get("slug", ""),
                                          "min_order_qty": variant.get("min_order_qty") or 1}
     for row in rows:

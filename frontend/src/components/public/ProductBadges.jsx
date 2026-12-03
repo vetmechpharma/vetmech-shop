@@ -8,7 +8,7 @@ const MAP = {
   best_seller: { label: "BEST SELLER", cls: "bg-amber-100 text-amber-800 hover:bg-amber-100", icon: Award },
   offer: { label: "OFFER", cls: "bg-vm-accent text-white hover:bg-vm-accent", icon: Tag },
   coming_soon: { label: "COMING SOON", cls: "bg-slate-200 text-slate-700 hover:bg-slate-200", icon: Clock },
-  out_of_stock: { label: "OUT OF STOCK", cls: "bg-red-100 text-red-800 hover:bg-red-100", icon: null },
+  out_of_stock: { label: "OUT OF STOCK", cls: "bg-red-700 text-white hover:bg-red-700 !font-bold", icon: null },
 };
 
 export default function ProductBadges({ badges = {}, className = "" }) {

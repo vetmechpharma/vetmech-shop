@@ -100,7 +100,7 @@ export function createDemoEngine(storage) {
     }
     if (manual && item.unit_price != null) { price = Number(item.unit_price); free = Number(item.free_qty || 0); net = price * qty / (qty + free); label = item.scheme_label || null; }
     if (price == null) throw new DemoError(400, "A rate has not been assigned for this product. Please contact VETMECH before ordering.");
-    return { product_id: product.id, product_name: product.name, brand_name: product.brand_name, image: product.image, slug: product.slug, variant_id: variant.id, pack_size: variant.pack_size, unit: variant.unit, units_per_case: variant.units_per_case, sku: variant.sku, mrp: variant.mrp, selling_price: price, unit_price: money(price), net_rate: money(net), price_source: rate.source, offer_source: "demo", gst_percent: variant.gst_percent, gst_inclusive: variant.gst_inclusive, stock_status: variant.stock_status, qty, free_qty: free, dispatch_qty: qty + free, scheme_id: chosen, scheme_label: label, out_of_stock: !!item.out_of_stock };
+    return { product_id: product.id, product_name: product.name, brand_name: product.brand_name, image: product.image, slug: product.slug, variant_id: variant.id, pack_size: variant.pack_size, unit: variant.unit, units_per_case: variant.units_per_case, sku: variant.sku, mrp: variant.mrp, selling_price: price, unit_price: money(price), net_rate: money(net), price_source: rate.source, offer_source: "demo", gst_percent: variant.gst_percent, gst_inclusive: variant.gst_inclusive, stock_status: product.badges?.out_of_stock ? "out_of_stock" : variant.stock_status, qty, free_qty: free, dispatch_qty: qty + free, scheme_id: chosen, scheme_label: label, out_of_stock: !!item.out_of_stock };
   });
   const makeOrder = (body, customer, manual = false) => {
     if (!body.items?.length) throw new DemoError(400, "Add at least one item.");
@@ -205,6 +205,7 @@ export function createDemoEngine(storage) {
       if (!customer || customer.status !== "active") throw new DemoError(403, "Log in with an approved sample customer.");
       if (!body.accept_terms) throw new DemoError(400, "Accept the demo terms before placing an order.");
       if (body.mobile !== customer.mobile) throw new DemoError(403, "Use your logged-in sample mobile.");
+      if (linesFor(body.items, customer).some(l=>l.stock_status==="out_of_stock")) throw new DemoError(409, "Remove out-of-stock packs from your cart before ordering.");
       result = makeOrder(body, customer);
       if(body.save_address && body.address){const a=copy(body.address);customer.default_address=a;customer.addresses=[a,...(customer.addresses||[]).filter(x=>["line1","line2","line3","district","state","pincode"].some(k=>(x[k]||"")!==(a[k]||"")))].slice(0,10);}
 
@@ -212,7 +213,7 @@ export function createDemoEngine(storage) {
       if (!customer) throw new DemoError(401, "Customer login required."); result = copy(state.orders.filter(o => o.customer_id === customer.id));
     } else if (parts[0] === "orders" && parts[1]) {
       const order = get("orders", parts[1]); if (!customer || order.customer_id !== customer.id) throw new DemoError(403, "This is another sample customer's order.");
-      result = parts[2] === "reorder" ? { items: linesFor(order.items, customer) } : copy(order);
+      if (parts[2] === "reorder") { const lines=linesFor(order.items,customer), items=lines.filter(l=>l.stock_status!=="out_of_stock"); if (!items.length) throw new DemoError(409,"No packs from this order are currently available"); result={items,skipped:lines.length-items.length}; } else result=copy(order);
     } else if (path === "/admin/dashboard") result = dashboard();
     else if (path === "/admin/order-products") result={items:state.products.filter(p=>!p.deleted_at).map(copy)};
     else if (path === "/admin/order-customers") result=pages(search(state.customers.filter(c=>c.status!=="deleted"),params.q).map(cleanCustomer),params);

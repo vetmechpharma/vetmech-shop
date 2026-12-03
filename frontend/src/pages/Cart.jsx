@@ -79,7 +79,7 @@ export default function Cart() {
                 </TableCell>
                 <TableCell className="text-sm text-slate-600">{l.pack_size} {l.unit}{l.units_per_case > 0 && <span className="block text-[11px] text-slate-400">Case of {l.units_per_case}</span>}</TableCell>
                 <TableCell>
-                  <QtyCell line={l} setQty={setQty} />
+                  {l.stock_status === "out_of_stock" ? <strong className="text-red-800">Out of stock · Remove to continue</strong> : <QtyCell line={l} setQty={setQty} />}
                 </TableCell>
                 <TableCell className="text-center text-sm">
                   {l.scheme_label ? <span className="text-vm-accent font-medium">{l.scheme_label}</span> : <span className="text-slate-300">—</span>}
@@ -107,7 +107,7 @@ export default function Cart() {
           <div><span className="text-slate-500">Free Qty</span><p className="font-heading text-lg font-bold text-vm-accent">{calc.total_free}</p></div>
           <div><span className="text-slate-500">Dispatch Qty</span><p className="font-heading text-lg font-bold text-vm-green">{calc.total_dispatch}</p></div>
         </div>
-        <Button size="lg" className="bg-vm-green hover:bg-vm-greenhover w-full sm:w-auto" onClick={() => navigate("/checkout")} data-testid="proceed-checkout">
+        <Button size="lg" className="bg-vm-green hover:bg-vm-greenhover w-full sm:w-auto" onClick={() => navigate("/checkout")} disabled={lines.some(l=>l.stock_status==="out_of_stock")} data-testid="proceed-checkout">
           Proceed to Checkout <ArrowRight className="w-4 h-4 ml-2" />
         </Button>
       </div>

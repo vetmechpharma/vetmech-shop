@@ -24,13 +24,15 @@ function OfferChip({ o }) {
 function Row({ p, v, addItem, loggedIn }) {
   const [qty, setQty] = useState(v.min_order_qty || 1);
   const schemes = v.active_schemes || [];
-  const add = () => { addItem(v.id, qty, { name: p.name, pack: v.pack_size }); toast.success(`Added ${qty} × ${p.name}`); };
+  const unavailable = p.badges?.out_of_stock || v.stock_status === "out_of_stock";
+  const add = () => { if (unavailable) return; addItem(v.id, qty, { name: p.name, pack: v.pack_size }); toast.success(`Added ${qty} × ${p.name}`); };
   return (
     <div className="flex items-center gap-3 py-3 px-3 md:px-4 border-b border-vm-border hover:bg-vm-bg/60 transition-colors" data-testid={`qo-row-${v.id}`}>
       <img src={p.image || "/placeholder.png"} alt={p.name} className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0 hidden sm:block" />
       <div className="flex-1 min-w-0">
         <Link to={`/shop/products/${p.slug}`} className="font-medium text-vm-ink hover:text-vm-green truncate block">{p.name}</Link>
         <p className="text-xs text-slate-500">{v.pack_size} {v.unit}{p.brand_name ? ` · ${p.brand_name}` : ""}</p>
+        {unavailable && <strong className="text-xs text-red-800">OUT OF STOCK</strong>}
         {/* Mobile: price + offers inline (hidden on desktop where columns show them) */}
         <div className="md:hidden mt-1.5 flex flex-wrap items-center gap-1.5" data-testid={`qo-mobile-offers-${v.id}`}>
           {v.your_price != null ? <span className="text-xs font-semibold text-vm-green">₹{v.your_price}</span>
@@ -56,7 +58,7 @@ function Row({ p, v, addItem, loggedIn }) {
         <Input type="number" value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className="w-14 h-8 border-0 text-center p-0 focus-visible:ring-0" data-testid={`qo-qty-${v.id}`} />
         <button className="px-2 py-1.5 text-slate-500 hover:bg-slate-100" onClick={() => setQty((q) => q + 1)}><Plus className="w-3.5 h-3.5" /></button>
       </div>
-      <Button size="sm" className="bg-vm-green hover:bg-vm-greenhover shrink-0" onClick={add} data-testid={`qo-add-${v.id}`}><ShoppingCart className="w-4 h-4 md:mr-1" /><span className="hidden md:inline">Add</span></Button>
+      <Button size="sm" className="bg-vm-green hover:bg-vm-greenhover shrink-0" disabled={unavailable} onClick={add} data-testid={`qo-add-${v.id}`}><ShoppingCart className="w-4 h-4 md:mr-1" /><span className="hidden md:inline">Add</span></Button>
     </div>
   );
 }

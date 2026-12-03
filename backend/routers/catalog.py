@@ -264,13 +264,15 @@ async def public_products(
         rx = {"$regex": re.escape(q), "$options": "i"}
         ands.append({"$or": [{"name": rx}, {"brand_name": rx}, {"product_code": rx},
                              {"sku": rx}, {"composition": rx}]})
+    if availability == "out_of_stock":
+        ands.append({"$or": [{"badges.out_of_stock": True}, {"variants.stock_status": availability}]})
+    elif availability:
+        query["badges.out_of_stock"] = {"$ne": True}
+        query["variants.stock_status"] = availability
     if ands:
         query["$and"] = ands
     res = await paginate(db.products, query, page, limit, sort_field="order", sort_dir=1)
     res["items"] = await enrich_products(res["items"], customer)
-    if availability:
-        for p in res["items"]:
-            p["variants"] = [v for v in p.get("variants", []) if v.get("stock_status") == availability]
     return res
 
 
@@ -287,7 +289,7 @@ async def search(q: str = Query(...), limit: int = 8):
             "id": p["id"], "name": p["name"], "slug": p.get("slug"),
             "brand_name": p.get("brand_name", ""), "image": p.get("image", ""),
             "pack_size": f"{v0.get('pack_size','')} {v0.get('unit','')}".strip(),
-            "stock_status": v0.get("stock_status", "in_stock"),
+            "stock_status": "out_of_stock" if (p.get("badges") or {}).get("out_of_stock") else v0.get("stock_status", "in_stock"),
         })
     return {"results": results}
 

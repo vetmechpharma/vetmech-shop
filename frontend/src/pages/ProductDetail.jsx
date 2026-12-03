@@ -122,7 +122,7 @@ export default function ProductDetail() {
       <div className="grid md:grid-cols-2 gap-10">
         <div>
           <div className="relative bg-[#F8FAF9] border border-[#E2E8F0] rounded-lg aspect-square p-8">
-            <ProductBadges badges={p.badges} className="absolute top-3 left-3 z-10" />
+            <ProductBadges badges={{...p.badges,out_of_stock:outOfStock}} className="absolute top-3 left-3 z-10" />
             <img src={mediaUrl(images[activeImg] || images[0])} alt={`${p.name} ${variant.pack_size || ""} ${variant.unit || ""}`.trim()} className="w-full h-full object-contain" data-testid="product-main-image" />
           </div>
           {images.length > 1 && (
@@ -173,7 +173,7 @@ export default function ProductDetail() {
                 <button key={v.id} onClick={() => { setVariantId(v.id); setActiveImg(0); }}
                         className={`px-4 py-2 rounded-md border text-sm font-medium ${v.id === variant.id ? "border-vm-green bg-vm-green text-white" : "border-[#E2E8F0] text-slate-700 hover:border-vm-accent"}`}
                         data-testid={`variant-${v.sku || v.id}`}>
-                  {v.pack_size} {v.unit}
+                  {v.pack_size} {v.unit}{(p.badges?.out_of_stock || v.stock_status === "out_of_stock") && <strong> · Out of stock</strong>}
                 </button>
               ))}
             </div>
@@ -202,7 +202,7 @@ export default function ProductDetail() {
           )}
 
           {/* Qty + Add — only for logged-in registered customers */}
-          {!customer ? (
+          {outOfStock ? <p role="status" className="mt-5 font-bold text-red-800">Out of stock · This pack cannot be added to your cart.</p> : !customer ? (
             <div className="mt-6 rounded-xl border-2 border-vm-accent/40 bg-vm-accent/5 p-5" data-testid="login-to-order-card">
               <p className="font-heading text-lg font-bold text-vm-ink flex items-center gap-2"><Lock className="w-5 h-5 text-vm-accent" /> Login to View Your Prices</p>
               <p className="text-sm text-slate-600 mt-1">Your special B2B rates, quantity offers and ordering are available only to registered partners. It's quick — create your account and start ordering.</p>
@@ -255,7 +255,7 @@ export default function ProductDetail() {
             ) : (
               <Button size="lg" className="bg-vm-green hover:bg-vm-greenhover" data-testid="detail-add-to-cart"
                       onClick={() => addItem(variant.id, qty, { name: p.name, pack: variant.pack_size }, true)}>
-                <ShoppingCart className="w-4 h-4 mr-2" /> {outOfStock?"Request this item":"Add to Cart"}
+                <ShoppingCart className="w-4 h-4 mr-2" /> Add to Cart
               </Button>
             )}
             <Button size="lg" variant="outline" className="border-vm-green text-vm-green" onClick={() => { addItem(variant.id, qty, { name: p.name }, true); navigate("/cart"); }} data-testid="buy-now">

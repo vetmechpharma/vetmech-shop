@@ -63,8 +63,8 @@ export default function SearchModal({ open, onOpenChange, commerce = false }) {
                 <p className="font-medium text-vm-ink text-sm truncate">{r.name}</p>
                 <p className="text-xs text-slate-400">{r.brand_name}{(r.pack_size || r.variants?.[0]?.pack_size) ? ` · ${r.pack_size || r.variants[0].pack_size}` : ""}</p>
               </div>
-              {commerce && <span className={`text-[10px] px-2 py-0.5 rounded ${r.stock_status === "out_of_stock" ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
-                {r.stock_status === "out_of_stock" ? "Out" : "In stock"}
+              {commerce && <span className={`text-[10px] px-2 py-0.5 rounded ${r.stock_status === "out_of_stock" ? "bg-red-100 text-red-800 font-bold" : "bg-green-100 text-green-700"}`}>
+                {r.stock_status === "out_of_stock" ? "OUT OF STOCK" : "In stock"}
               </span>}
             </button>
           ))}

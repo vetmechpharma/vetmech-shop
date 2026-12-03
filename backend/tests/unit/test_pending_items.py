@@ -96,11 +96,19 @@ async def test_failed_notification_remains_retryable_and_never_claims_delivery(c
 
 
 @pytest.mark.asyncio
-async def test_checkout_reorders_partial_missed_quantities_at_current_prices_without_stock_block(client,database,monkeypatch):
+async def test_checkout_reorders_partial_missed_quantities_at_current_prices_after_restock(client,database,monkeypatch):
     await setup(database,monkeypatch)
     flag(client,lines=[{"variant_id":"v1","qty":3,"rate":100,"out_of_stock":True}],notify=False)
     pid=pending(client)[0]["id"]
     await database.category_prices.insert_one({"variant_id":"v1","category":"doctor","rate":80,"active":True})
+    assert not pending(client)[0]["can_reorder"]
+    assert checkout(client,[pid],qty=2).status_code == 409
+    product = await database.products.find_one({"id":"p1"})
+    product["variants"][0]["stock_status"] = "in_stock"
+    await database.products.update_one({"id":"p1"},{"$set":{"variants":product["variants"], "badges.out_of_stock":True}})
+    assert checkout(client,[pid],qty=2).status_code == 409
+    await database.products.update_one({"id":"p1"},{"$set":{"badges.out_of_stock":False}})
+    assert pending(client)[0]["can_reorder"]
     response=checkout(client,[pid],qty=2)
     assert response.status_code==200,response.text
     order=response.json()

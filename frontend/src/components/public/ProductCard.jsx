@@ -15,7 +15,7 @@ export default function ProductCard({ product }) {
       data-testid={`product-card-${product.slug}`}
     >
       <Link to={`/shop/products/${product.slug}`} className="block relative aspect-square bg-[#F8FAF9] p-4">
-        <ProductBadges badges={product.badges} className="absolute top-2 left-2 z-10 max-w-[85%]" />
+        <ProductBadges badges={{...product.badges,out_of_stock:product.badges?.out_of_stock || (!!product.variants?.length && product.variants.every(v=>v.stock_status==="out_of_stock"))}} className="absolute top-2 left-2 z-10 max-w-[85%]" />
         {product.image ? (
           <img src={mediaUrl(product.image)} alt={product.name} loading="lazy"
                className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105" />
