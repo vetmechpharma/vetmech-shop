@@ -199,6 +199,12 @@ export default function AdminProducts() {
                   <TableCell className="text-sm">{p.variants?.length || 0}</TableCell>
                   <TableCell><Switch checked={!!p.active} onCheckedChange={() => toggleActive.mutate(p)} aria-label={`Active status for ${p.name}`} data-testid={`toggle-active-${p.id}`} /></TableCell>
                   <TableCell className="text-right whitespace-nowrap">
+                    {p.active && p.slug && (
+                      <Button asChild variant="outline" size="sm" className="mr-1">
+                        <a href={`/products/${encodeURIComponent(p.slug)}`} target="_blank" rel="noopener noreferrer"
+                           aria-label={`View ${p.name} in a new tab`}>View product ↗</a>
+                      </Button>
+                    )}
                     <Button variant="ghost" size="icon" onClick={() => openEdit(p)} aria-label={`Edit ${p.name}`} data-testid={`edit-product-${p.id}`}><Pencil className="w-4 h-4" /></Button>
                     <AlertDialog><AlertDialogTrigger asChild><Button variant="ghost" size="icon" className="text-red-600" disabled={deleteProduct.isPending} aria-label={`Delete ${p.name}`} data-testid={`delete-product-${p.id}`}><Trash2 className="w-4 h-4"/></Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete {p.name}?</AlertDialogTitle><AlertDialogDescription>This removes the product from the catalogue and new orders. Existing order, invoice and customer history is retained.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction className="bg-red-600" onClick={()=>deleteProduct.mutate(p)}>Delete product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
                   </TableCell>
