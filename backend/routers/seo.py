@@ -336,6 +336,10 @@ async def seo_render(path: str = Query("/")):
 
     # ---- Home + static fallback ----
     static_titles = {
+        "/calculators": "Veterinary Calculators",
+        "/calculators/pet/dose-calculator": "Pet Dose Calculator",
+        "/calculators/pet/fluid-calculator": "Pet Maintenance Fluid Calculator",
+        "/calculators/pet/advanced-fluid-calculator": "Pet Advanced Fluid Calculator",
         "/": seo.get("default_title") or _title("Veterinary Medicines India"),
         "/products": "Veterinary Products", "/about": "About Us", "/quality": "Quality Assurance",
         "/infrastructure": "Infrastructure", "/research": "Research & Development", "/news": "News & Articles",
@@ -348,6 +352,10 @@ async def seo_render(path: str = Query("/")):
     heading = page.get("title") or static_titles[p]
     title = _title(s.get("title") or heading)
     descriptions = {
+        "/calculators": "Explore pet dose and fluid calculators for veterinary professionals.",
+        "/calculators/pet/dose-calculator": "Calculate per-dose milligrams and liquid volume from a prescribed dose.",
+        "/calculators/pet/fluid-calculator": "Estimate adult dog or cat maintenance fluid needs.",
+        "/calculators/pet/advanced-fluid-calculator": "Estimate maintenance, deficit replacement and ongoing fluid losses.",
         "/": seo.get("default_description") or "Discover VETMECH Pharmaceuticals, our veterinary product portfolio and our commitment to animal health.",
         "/products": "Explore VETMECH veterinary products, compositions, pack sizes and product information.",
         "/about": "Discover the purpose and people behind VETMECH Pharmaceuticals Private Limited.",

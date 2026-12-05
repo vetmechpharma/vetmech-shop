@@ -8,6 +8,7 @@ import { CartProvider } from "@/context/CartContext";
 import { AdminAuthProvider } from "@/context/AdminAuthContext";
 
 import PublicLayout from "@/components/public/PublicLayout";
+import Calculators, { petTools } from "@/pages/corporate/Calculators";
 import Home from "@/pages/corporate/Home";
 import Portfolio from "@/pages/corporate/Portfolio";
 import ProductProfile from "@/pages/corporate/ProductProfile";
@@ -84,6 +85,8 @@ function App() {
                   <Route path="/about" element={<About />} />
                   <Route path="/quality" element={<CorporateScience kind="quality" />} />
                   <Route path="/infrastructure" element={<CorporateScience kind="infrastructure" />} />
+                  <Route path="/calculators" element={<Calculators />} />
+                  {Object.keys(petTools).map(tool => <Route key={tool} path={`/calculators/pet/${tool}`} element={<Calculators key={tool} tool={tool}/>} />)}
                   <Route path="/research" element={<CorporateScience />} />
                   <Route path="/privacy" element={<CmsPage slug="privacy" />} />
                   <Route path="/terms" element={<CmsPage slug="terms" />} />

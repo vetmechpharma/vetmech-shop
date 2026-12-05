@@ -5,7 +5,7 @@ import Brand from "./Brand";
 import SearchModal from "@/components/public/SearchModal";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 
-const NAV = [["Our company", "/about"], ["Our portfolio", "/products"], ["Our approach", "/research"], ["Resources", "/news"], ["Contact", "/contact"]];
+const NAV = [["Our company", "/about"], ["Our portfolio", "/products"], ["Our approach", "/research"], ["Calculators", "/calculators"], ["Resources", "/news"], ["Contact", "/contact"]];
 export default function Header() {
   const [menu, setMenu] = useState(false), [search, setSearch] = useState(false);
   return <>

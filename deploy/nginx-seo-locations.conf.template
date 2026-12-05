@@ -20,7 +20,7 @@ location ~ ^/product/([^/]+)/?$ {
 # Only page URLs participate in crawler rendering. Static assets and other apps
 # continue through their existing locations. This is a compatibility workaround
 # for the existing React SPA, not a separate catalogue or an SSR framework.
-location ~ ^/(?:products(?:/[^/]+)?|categories/[^/]+|news(?:/[^/]+)?|about|quality|infrastructure|research|gallery|careers|contact|privacy|terms|shop(?:/.*)?|account|register|cart|checkout|quick-order|order-confirmed(?:/.*)?)?/?$ {
+location ~ ^/(?:products(?:/[^/]+)?|categories/[^/]+|news(?:/[^/]+)?|about|quality|infrastructure|research|calculators(?:/pet/(?:dose|fluid|advanced-fluid)-calculator)?|gallery|careers|contact|privacy|terms|shop(?:/.*)?|account|register|cart|checkout|quick-order|order-confirmed(?:/.*)?)?/?$ {
     root "@FRONTEND_ROOT@";
     expires -1;
     error_page 418 = @vetmech_seo_document;
