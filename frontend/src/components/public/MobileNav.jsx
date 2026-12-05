@@ -42,7 +42,7 @@ export default function MobileNav() {
         <Link to="/shop/quick-order"
            className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-1.5 ${pathname === "/shop/quick-order" ? "text-vm-green" : "text-vm-accent"}`} data-testid="mobilenav-quick-order">
           <Zap className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Quick Order</span>
+          <span className="text-[10px] font-bold">Quick Order</span>
         </Link>
       </nav>
       <SearchModal commerce open={searchOpen} onOpenChange={setSearchOpen} />
