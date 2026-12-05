@@ -1,0 +1,22 @@
+{
+  "/calculators": {
+    "title": "Veterinary Calculators for Dogs and Cats | VETMECH",
+    "description": "Explore three tools for veterinarians: convert prescribed doses to liquid volumes, estimate maintenance fluids, or plan dehydration deficit replacement in dogs and cats.",
+    "keywords": "veterinary calculators, pet calculators, dog and cat clinical tools"
+  },
+  "/calculators/pet/dose-calculator": {
+    "title": "Pet Dose Calculator: mg/kg to mL for Dogs and Cats | VETMECH",
+    "description": "Enter body weight, prescribed dose in mg/kg and liquid concentration in mg/mL to calculate milligrams and millilitres per administration for a dog or cat.",
+    "keywords": "pet dose calculator, veterinary mg/kg to mL calculator, liquid medication volume"
+  },
+  "/calculators/pet/fluid-calculator": {
+    "title": "Maintenance Fluid Calculator for Adult Dogs and Cats | VETMECH",
+    "description": "Select dog or cat and enter body weight to estimate adult maintenance fluid needs in mL per day and mL per hour. This estimate excludes dehydration and ongoing losses.",
+    "keywords": "veterinary maintenance fluid calculator, dog daily fluid needs, cat hourly fluid rate"
+  },
+  "/calculators/pet/advanced-fluid-calculator": {
+    "title": "Advanced Fluid Calculator: Dehydration in Dogs and Cats | VETMECH",
+    "description": "Estimate a fluid plan for an adult dog or cat using body weight, dehydration percentage, correction time and ongoing losses. See the deficit, hourly rate and total volume.",
+    "keywords": "veterinary dehydration calculator, fluid deficit replacement, ongoing fluid losses, pet fluid therapy calculator"
+  }
+}

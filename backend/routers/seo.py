@@ -24,6 +24,9 @@ ORG_NAME = "VETMECH PHARMACEUTICALS PRIVATE LIMITED"
 SITE_NAME = "VETMECH Pharmaceuticals"
 
 
+CALCULATOR_SEO = json.loads((Path(__file__).resolve().parents[2] / "frontend/src/lib/calculatorSeo.json").read_text(encoding="utf-8"))
+
+
 def _base():
     return os.environ.get("SITE_URL", "").rstrip("/")
 
@@ -147,7 +150,7 @@ def image_html(image, label):
 
 
 def _doc(title, description, canonical, og_image, jsonld, robots="index, follow", og_type="website", body="", status_code=200,
-         og_title=None, og_description=None):
+         og_title=None, og_description=None, keywords=None):
     robots = search_robots(robots)
     m = [
         f"<title>{esc(title)}</title>",
@@ -164,6 +167,8 @@ def _doc(title, description, canonical, og_image, jsonld, robots="index, follow"
         f'<meta name="twitter:title" content="{esc(og_title or title)}"/>',
         f'<meta name="twitter:description" content="{esc(og_description or description)}"/>',
     ]
+    if keywords:
+        m.append(f'<meta name="keywords" content="{esc(keywords)}"/>')
     if og_image:
         m.append(f'<meta property="og:image" content="{esc(og_image)}"/>')
         m.append(f'<meta name="twitter:image" content="{esc(og_image)}"/>')
@@ -207,6 +212,12 @@ async def seo_render(path: str = Query("/")):
         return _not_found("/", "Page")
     if len(p) > 1:
         p = p.rstrip("/") or "/"
+    if p in CALCULATOR_SEO:
+        meta = CALCULATOR_SEO[p]
+        body = f"<h1>{esc(meta['title'].removesuffix(' | VETMECH'))}</h1><p>{esc(meta['description'])}</p>"
+        links = [url for url in CALCULATOR_SEO if url != p and (p == "/calculators" or url == "/calculators")]
+        body += "<nav>" + " ".join(f'<a href="{esc(site_url(url))}">{esc(CALCULATOR_SEO[url]["title"].removesuffix(" | VETMECH"))}</a>' for url in links) + "</nav>"
+        return _doc(meta["title"], meta["description"], site_url(p), "", [], body=body, keywords=meta["keywords"])
     seo = await db.settings.find_one({"id": "seo"}, {"_id": 0}) or {}
     company = company_profile(await db.settings.find_one({"id": "company"}, {"_id": 0}))
     default_img = media_abs(seo.get("default_og_image"))
@@ -336,10 +347,6 @@ async def seo_render(path: str = Query("/")):
 
     # ---- Home + static fallback ----
     static_titles = {
-        "/calculators": "Veterinary Calculators",
-        "/calculators/pet/dose-calculator": "Pet Dose Calculator",
-        "/calculators/pet/fluid-calculator": "Pet Maintenance Fluid Calculator",
-        "/calculators/pet/advanced-fluid-calculator": "Pet Advanced Fluid Calculator",
         "/": seo.get("default_title") or _title("Veterinary Medicines India"),
         "/products": "Veterinary Products", "/about": "About Us", "/quality": "Quality Assurance",
         "/infrastructure": "Infrastructure", "/research": "Research & Development", "/news": "News & Articles",
@@ -352,10 +359,6 @@ async def seo_render(path: str = Query("/")):
     heading = page.get("title") or static_titles[p]
     title = _title(s.get("title") or heading)
     descriptions = {
-        "/calculators": "Explore pet dose and fluid calculators for veterinary professionals.",
-        "/calculators/pet/dose-calculator": "Calculate per-dose milligrams and liquid volume from a prescribed dose.",
-        "/calculators/pet/fluid-calculator": "Estimate adult dog or cat maintenance fluid needs.",
-        "/calculators/pet/advanced-fluid-calculator": "Estimate maintenance, deficit replacement and ongoing fluid losses.",
         "/": seo.get("default_description") or "Discover VETMECH Pharmaceuticals, our veterinary product portfolio and our commitment to animal health.",
         "/products": "Explore VETMECH veterinary products, compositions, pack sizes and product information.",
         "/about": "Discover the purpose and people behind VETMECH Pharmaceuticals Private Limited.",

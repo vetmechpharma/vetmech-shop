@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import SEO from "@/components/SEO";
+import calculatorSeo from "@/lib/calculatorSeo.json";
+import { siteUrl } from "@/lib/seo";
 import { calculate } from "./petMath.mjs";
 
 export const petTools = {
@@ -18,7 +20,9 @@ const formatter = new Intl.NumberFormat("en-IN", {maximumSignificantDigits:6});
 export default function Calculators({tool}) {
   const [values,set] = useState({});
   const update = (key,value) => set(prev => ({...prev,[key]:value}));
-  if (!tool) return <div className={shell}><SEO title="Veterinary Calculators" description="Pet calculators for veterinary professionals and upcoming ruminant tools."/>
+  const path = tool ? root + "/pet/" + tool : root;
+  const metadata = <SEO {...calculatorSeo[path]} canonical={siteUrl(path)}/>;
+  if (!tool) return <div className={shell}>{metadata}
     <h1 className="text-4xl font-bold">Veterinary Calculators</h1><section className="my-8"><h2 className="mb-4 text-2xl font-bold">Pet Calculators</h2>
     <div className="grid gap-4 md:grid-cols-3">{Object.entries(petTools).map(([id,[title,desc]]) => <Link key={id} className={panel+" hover:border-red-700"} to={root+"/pet/"+id}><h3 className={link}>{title} →</h3><p className="mt-2">{desc}</p></Link>)}</div></section>
     <section className={panel}><h2 className="text-2xl font-bold">Ruminant Calculators</h2><p>Coming later: large animal calculators.</p></section></div>;
@@ -26,7 +30,7 @@ export default function Calculators({tool}) {
   const numeric = Object.fromEntries(Object.entries(values).filter(([k,v])=>k!=="species" && v!=="").map(([k,v])=>[k,Number(v)]));
   const result = calculate(tool,{...numeric,species:values.species});
   const field = (id,label,min,max) => <label className="block font-semibold">{label}<input className={control} type="number" step="any" min={min} max={max} value={values[id]??""} onChange={e=>update(id,e.target.value)}/></label>;
-  return <div className={shell}><SEO title={title+" for Dogs and Cats"} description={desc}/><Link to={root} className={link}>← All calculators</Link>
+  return <div className={shell}>{metadata}<Link to={root} className={link}>← All calculators</Link>
     <h1 className="my-4 text-3xl font-bold">{title}</h1><p>{desc}</p>
     <div className="my-6 grid items-start gap-5 md:grid-cols-2"><div className={panel+" grid gap-4"}>
       {!dose && <label className="font-semibold">Adult species<select className={control} value={values.species||""} onChange={e=>update("species",e.target.value)}><option value="">Select species</option><option value="dog">Dog</option><option value="cat">Cat</option></select></label>}
