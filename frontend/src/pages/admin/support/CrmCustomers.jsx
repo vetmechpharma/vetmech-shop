@@ -107,7 +107,7 @@ async function downloadTemplate() {
   ws["!cols"] = FIELDS.map(([key]) => ({ wch: key === "email" ? 38 : key.includes("phone") ? 23 : 25 }));
   XLSX.utils.book_append_sheet(wb, ws, "CRM Contacts");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-    ["Instructions"], ["Name and Phone Number are required. Use Indian mobile numbers."],
+    ["Instructions"], ["Name and primary Phone Number are mandatory. Blank or invalid primary numbers are skipped, even if an additional phone is present."], ["Use a valid 10-digit Indian mobile number, optionally with +91 or 0 prefix."],
     ["Email ID is optional. Enter the customer email address if available."],
     ["Category", ...CATEGORIES], ["Lead Grade", ...GRADES],
     ["Duplicate mobile numbers are skipped; existing contacts are not overwritten."],
@@ -116,12 +116,20 @@ async function downloadTemplate() {
   XLSX.writeFile(wb, "VETMECH-CRM-Import-Template.xlsx");
 }
 
+function importPhoneIssue(row) {
+  const value = String(row.phone || "").trim();
+  if (!value) return "Primary Phone Number is mandatory";
+  if (!/^[0-9+().\s-]+$/.test(value) || !mobile(value)) return "Invalid primary Phone Number";
+  return "";
+}
 function ImportDialog({ open, onOpenChange }) {
   const [rows, setRows] = useState([]);
   const [result, setResult] = useState(null);
   const [reading, setReading] = useState(false);
   const [filename, setFilename] = useState("");
   const qc = useQueryClient();
+  const invalidPhones = rows.filter(row=>importPhoneIssue(row));
+  const eligibleCount = rows.length-invalidPhones.length;
   React.useEffect(() => { if (!open) { setRows([]); setResult(null); setFilename(""); } }, [open]);
   const readFile = async file => {
     if (!file) return;
@@ -130,16 +138,16 @@ function ImportDialog({ open, onOpenChange }) {
       if (file.size > 5 * 1024 * 1024) throw new Error("File must be 5 MB or smaller");
       const XLSX = await import("xlsx");
       const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: false });
+      const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: true, blankrows: true });
       const normalize = v => String(v).toLowerCase().trim().replace(/[^a-z0-9]/g, "");
-      const aliases = { name: "contact_name", contactperson: "contact_name", mobile: "phone", mobilenumber: "phone", phone: "phone", alternatephone: "alt_phone", addphone: "alt_phone", job: "job", companyname: "company_name", email: "email", emailid: "email", emailaddress: "email", customeremail: "email", customeremailid: "email", customeremailaddress: "email" };
+      const aliases = { name: "contact_name", contactperson: "contact_name", mobile: "phone", mobilenumber: "phone", phone: "phone", contactnumber: "phone", contactno: "phone", primaryphone: "phone", primaryphonenumber: "phone", alternatephone: "alt_phone", addphone: "alt_phone", job: "job", companyname: "company_name", email: "email", emailid: "email", emailaddress: "email", customeremail: "email", customeremailid: "email", customeremailaddress: "email" };
       const mapping = (grid[0] || []).map(h => {
         const key = normalize(h);
         return aliases[key] || FIELDS.find(([k, label]) => [normalize(k), normalize(label)].includes(key))?.[0];
       });
       if (!mapping.includes("contact_name") || !mapping.includes("phone")) throw new Error("Name and Phone Number columns are required. Use the template.");
-      const parsed = grid.slice(1).filter(row => row.some(v => String(v).trim())).map(row =>
-        Object.fromEntries(mapping.flatMap((key, i) => key ? [[key, String(row[i] || "").trim()]] : [])));
+      const parsed = grid.slice(1).map((row,i)=>({row,excelRow:i+2})).filter(({row})=>row.some(v=>String(v).trim())).map(({row,excelRow}) =>
+        ({...Object.fromEntries(mapping.flatMap((key, i) => key ? [[key, String(row[i] || "").trim()]] : [])), _excel_row:excelRow}));
       if (!parsed.length || parsed.length > 1000) throw new Error("Upload 1–1000 contact rows at a time");
       for (const row of parsed) {
         for (const [key, options] of [["category", CATEGORIES], ["lead_grade", GRADES]]) {
@@ -158,17 +166,18 @@ function ImportDialog({ open, onOpenChange }) {
   return <Dialog open={open} onOpenChange={v => { if (!upload.isPending && !reading) onOpenChange(v); }}>
     <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Import CRM Contacts from Excel</DialogTitle></DialogHeader>
-      <p className="text-sm text-slate-600">Use the template, then upload an Excel or CSV file. Existing CRM contacts are not overwritten.</p>
+      <p className="text-sm text-slate-600">Primary Phone Number is mandatory. Missing or invalid primary numbers are skipped. Existing CRM contacts are not overwritten.</p>
       <Button variant="outline" onClick={() => downloadTemplate().catch(() => toast.error("Template download failed"))}><Download className="w-4 h-4 mr-2" />Download Template</Button>
       <Input type="file" accept=".xlsx,.xls,.csv" disabled={upload.isPending || reading} onChange={e => { readFile(e.target.files?.[0]); e.target.value = ""; }} />
       {reading && <p className="text-sm">Reading workbook…</p>}
-      {rows.length > 0 && <div><p className="font-semibold mb-2">{filename} · {rows.length} contacts ready for validation</p>
-        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Name", "Phone", "Email ID", "Category", "Grade"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i}><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone}</TableCell><TableCell>{r.email || "—"}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell></TableRow>)}</TableBody></Table></div>
-        {!result && <Button className={PRIMARY + " mt-3"} disabled={upload.isPending} onClick={() => upload.mutate()}>{upload.isPending ? "Importing…" : "Import " + rows.length + " Contacts"}</Button>}
+      {rows.length > 0 && <div><p className="font-semibold mb-2">{filename} · {eligibleCount} with valid primary number · {invalidPhones.length} skipped</p>
+        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Excel Row", "Name", "Phone", "Email ID", "Category", "Grade", "Validation"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i} className={importPhoneIssue(r)?"bg-red-50":""}><TableCell>{r._excel_row}</TableCell><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone||"—"}</TableCell><TableCell>{r.email || "—"}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell><TableCell className={importPhoneIssue(r)?"text-red-700":"text-slate-600"}>{importPhoneIssue(r)||"Phone valid"}</TableCell></TableRow>)}</TableBody></Table></div>
+        {!result&&invalidPhones.length>0&&<div className="mt-3 max-h-40 overflow-auto border rounded p-2 text-sm text-red-700">{invalidPhones.map(r=><p key={r._excel_row}>Excel row {r._excel_row}: {importPhoneIssue(r)} — skipped</p>)}</div>}
+        {!result && <Button className={PRIMARY + " mt-3"} disabled={upload.isPending||eligibleCount===0} onClick={() => upload.mutate()}>{upload.isPending ? "Importing…" : "Import " + eligibleCount + " Eligible Contacts"}</Button>}
       </div>}
       {result && <div className="border rounded-lg p-3 text-sm space-y-2">
         <p className="font-bold">Import Summary</p><p>{result.imported} imported ({result.customers} customers, {result.leads} leads) · {result.duplicates} duplicates skipped · {result.invalid} invalid</p>
-        {result.errors?.length > 0 && <div className="max-h-52 overflow-auto">{result.errors.map((e, i) => <p key={i} className="py-1 border-t">Data row {e.row - 1}: {e.reason}</p>)}</div>}
+        {result.errors?.length > 0 && <div className="max-h-52 overflow-auto">{result.errors.map((e, i) => <p key={i} className="py-1 border-t">Excel row {e.row}: {e.reason}</p>)}</div>}
       </div>}
     </DialogContent>
   </Dialog>;

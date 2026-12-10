@@ -591,9 +591,16 @@ async def import_crm(body: dict = Body(...), admin=Depends(require_tickets)):
     registered = await _crm_registered_phones()
     result = {"imported": 0, "duplicates": 0, "invalid": 0, "customers": 0, "leads": 0, "errors": []}
     for index, row in enumerate(rows, start=2):
+        if isinstance(row, dict) and type(row.get("_excel_row")) is int and 2 <= row["_excel_row"] <= 1048576:
+            index = row["_excel_row"]
         try:
             if not isinstance(row, dict):
                 raise ValueError("Invalid row")
+            primary = str(row.get("phone") or "").strip()
+            if not primary:
+                raise ValueError("Primary Phone Number is mandatory; contact skipped")
+            if not re.fullmatch(r"[0-9+().\s-]+", primary):
+                raise ValueError("Invalid primary Phone Number; contact skipped")
             fields = contact_payload(row)
         except ValueError as exc:
             result["invalid"] += 1
