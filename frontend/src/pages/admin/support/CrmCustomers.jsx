@@ -223,7 +223,7 @@ function FollowupDialog({ contact, onClose }) {
   </Dialog>;
 }
 export default function CrmCustomers() {
-  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
+  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -234,7 +234,7 @@ export default function CrmCustomers() {
   const f = filters;
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["crm-customers", filters, page],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
     staleTime: 0, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
   const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
@@ -248,7 +248,7 @@ export default function CrmCustomers() {
   if (f.state && !stateOptions.some(x=>x[0]===f.state)) stateOptions.push([f.state,f.state]);
   if (f.district && !districtOptions.some(x=>x[0]===f.district)) districtOptions.push([f.district,f.district]);
   const set = (key,value) => {setFilters(old=>({...old,[key]:value,...(key==="state"?{district:""}:{})}));setPage(1);};
-  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",state:"",district:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
+  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",state:"",district:"",source:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
   const counts = data?.counts || {};
   const canOrders = data?.permissions?.orders;
   const canCustomers = data?.permissions?.customers;
@@ -272,6 +272,7 @@ export default function CrmCustomers() {
         {choice("grade","Lead grade",[["","All"],...GRADES.map(x=>[x,x])])}
         {choice("state","State",[["","All states"],...stateOptions])}
         {choice("district","District",[["","All districts"],...districtOptions])}
+        {choice("source","Enquiry source",[["","All contacts"],["contact_form","Contact Form Enquiry"]])}
         {locationsError&&<div className="text-xs text-red-700">Unable to load locations. <button type="button" className="underline" onClick={()=>refetchLocations()}>Retry</button></div>}
         {canCustomers&&choice("account","Customer 360 account",[["","All"],...ACCOUNT])}
         {canOrders&&choice("order","Order activity",[["","All"],["ordered","Has orders"],["never","No order till date"],["inactive","No order in last N days (incl. never)"],["recent","Ordered in last N days"]])}
@@ -292,7 +293,8 @@ export default function CrmCustomers() {
           <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
           {["job","company_name","category","phone","alt_phone","location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
           <TableCell><GradeBadge grade={c.lead_grade}/></TableCell>
-          {["email","address","notes","source"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
+          {["email","address","notes"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
+          <TableCell>{c.tags?.includes("Contact Form Enquiry")?<button type="button" className="rounded bg-blue-100 text-blue-900 px-2 py-1 font-semibold" onClick={()=>setDetailId(c.id)}>Contact Form Enquiry ({c.enquiry_count||0})</button>:orderLabel(c.source)||"—"}</TableCell>
           <TableCell>{c.contact_status==="Lead"?"—":!c.orders_visible?"Restricted":c.order_count===0?<span className="font-bold text-red-700">No order till date</span>:dateLabel(c.last_order_at)}</TableCell>
           <TableCell className="font-bold">{c.last_order_days==null?"—":c.last_order_days+" days"}</TableCell><TableCell>{c.orders_visible?c.order_count:"—"}</TableCell><TableCell>{orderLabel(c.last_order_status)||"—"}</TableCell>
           <TableCell><Button variant="ghost" size="sm" onClick={()=>setDetailId(c.id)}>{c.contact_count||0}</Button></TableCell><TableCell>{dateLabel(c.last_contact_at)}</TableCell><TableCell>{c.last_contact_outcome||"—"}</TableCell><TableCell><FollowupBadge c={c}/></TableCell>
@@ -331,6 +333,15 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
             </div>
             <div className="text-sm text-slate-500 mt-3 flex gap-2"><MapPin className="w-4 h-4 flex-shrink-0" />{[c.location, c.district, c.state, c.address].filter(Boolean).join(', ')}</div>{c.notes && <p className="text-sm mt-3 whitespace-pre-wrap">{c.notes}</p>}
 
+            {c.tags?.includes("Contact Form Enquiry")&&<section className="mt-5 border rounded-lg p-3 space-y-3 text-sm">
+              <h4 className="font-bold text-blue-900">Contact Form Enquiry · {c.enquiry_count||0}</h4>
+              {(c.contact_enquiries||[]).map(e=><article key={e.id} className="border-t pt-2">
+                <p className="font-semibold">{e.subject||"General enquiry"} · {dateLabel(e.created_at)}</p>
+                <p className="text-xs text-slate-500">{[e.name,e.mobile,e.email,e.location,e.district,e.state].filter(Boolean).join(" · ")}</p>
+                <p className="whitespace-pre-wrap break-words mt-1">{e.message}</p>
+              </article>)}
+              {c.enquiry_count>100&&<p className="text-xs text-slate-500">Showing latest 100 enquiries.</p>}
+            </section>}
             <div className="mt-5 border rounded-lg p-3 text-sm space-y-2">
               <h4 className="font-bold">CRM Contact History · {c.contact_count || 0} attempts</h4>
               <p>Last contact: {dateLabel(c.last_contact_at)} · {c.last_contact_outcome || "—"}</p>

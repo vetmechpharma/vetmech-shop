@@ -404,3 +404,8 @@
 }
 
 .corp-header-actions .corp-shop-link,.corp-mobile-sheet nav a.corp-order-now,.corp-footer a.corp-order-now{background:#191a1d;color:#fff;font-weight:800;border-radius:4px}.corp-header-actions .corp-shop-link svg{color:inherit}.corp-mobile-sheet nav a.corp-order-now,.corp-footer a.corp-order-now{padding:10px 14px}.corp-header-actions .corp-shop-link:hover,.corp-mobile-sheet nav a.corp-order-now:hover,.corp-footer a.corp-order-now:hover{background:#303136;color:white}
+
+.corp-contact-form select{border:1px solid #dddde1;display:block;width:100%;min-width:0;background:#fbfbfc;padding:13px 10px;font:12px Manrope,sans-serif;font-weight:400;line-height:1.8;margin-top:9px;margin-bottom:22px;border-radius:0;outline:0;height:auto;min-height:44px}
+.corp-contact-form select:focus{border-color:#df2030;background:#fff}
+.corp-contact-form select:disabled{opacity:.6}
+.corp-contact-form .corp-form-row>div>label{margin-bottom:0}

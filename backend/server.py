@@ -279,6 +279,7 @@ async def startup():
     await db.admin_users.create_index("email", unique=True)
     await db.customers.create_index("mobile")
     await db.customers.create_index("normalized_mobile")
+    await db.enquiries.create_index("crm_contact_id")
     await db.login_attempts.create_index("identifier")
     await db.products.create_index("slug")
     for field in ("image", "images", "variants.images", "seo.og_image"):

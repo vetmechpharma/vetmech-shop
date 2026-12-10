@@ -12,6 +12,7 @@ from crm_contacts import (contact_payload, contact_phones, contact_view, registe
                           crm_today, crm_date, match_account, order_summary, followup_state, order_matches,
                           location_matches, location_options)
 from routers.customer_360 import permitted
+from crm_enquiries import CONTACT_FORM_TAG
 
 router = APIRouter(prefix="/api", tags=["tickets"])
 require_tickets = require_module("tickets")
@@ -318,6 +319,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    category: Optional[str] = None, lead_grade: Optional[str] = None,
                    contact_status: Optional[str] = None, account_status: Optional[str] = None,
                    state: Optional[str] = None, district: Optional[str] = None,
+                   enquiry_source: Optional[str] = None,
                    order_mode: Optional[str] = None, inactive_days: int = Query(30, ge=1, le=3650),
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
@@ -332,6 +334,8 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     if account_status and not can_customer:
         raise HTTPException(403, "Customer permission required")
     query = {}
+    if enquiry_source == "contact_form":
+        query["tags"] = CONTACT_FORM_TAG
     if customer_type:
         query["customer_type"] = customer_type
     if q:
@@ -395,6 +399,8 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     items = rows[(page - 1) * limit:page * limit]
     for c in items:
         c["ticket_count"] = await db.tickets.count_documents({"customer_id": c["id"]})
+        if CONTACT_FORM_TAG in (c.get("tags") or []):
+            c["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": c["id"]})
     return {"items": items, "total": total, "page": page, "limit": limit,
             "pages": (total + limit - 1) // limit, "counts": counts,
             "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders},
@@ -436,6 +442,8 @@ async def get_crm(cid: str, admin=Depends(require_tickets)):
     summaries = await _crm_order_summaries([account["id"]], crm_today()) if account and can_orders else {}
     result = _crm_enrich(c, accounts, summaries, can_customer, can_orders, crm_today())
     result["crm_followups"] = list(reversed(c.get("crm_followups") or []))
+    result["contact_enquiries"] = await db.enquiries.find({"crm_contact_id": cid}, {"_id": 0, "id": 1, "name": 1, "mobile": 1, "email": 1, "state": 1, "district": 1, "location": 1, "subject": 1, "message": 1, "created_at": 1}).sort("created_at", -1).to_list(100)
+    result["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": cid})
     return result
 
 

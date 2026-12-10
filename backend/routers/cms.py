@@ -6,6 +6,7 @@ from company_profile import company_profile
 from security import require_module, get_current_admin
 from helpers import new_id, now_iso, log_audit, send_email, send_whatsapp
 from routers.catalog import slugify, unique_slug
+from crm_enquiries import enquiry_fields, link_enquiry_contact
 import httpx
 
 router = APIRouter(prefix="/api", tags=["cms"])
@@ -262,11 +263,17 @@ async def admin_applications(admin=Depends(require_module("careers"))):
 # =============== CONTACT / ENQUIRIES ===============
 @router.post("/enquiries")
 async def create_enquiry(body: dict = Body(...)):
-    doc = {"id": new_id(), "name": body.get("name", ""), "mobile": body.get("mobile", ""),
-           "email": body.get("email", ""), "subject": body.get("subject", ""),
-           "message": body.get("message", ""), "read": False, "created_at": now_iso()}
+    try:
+        fields = enquiry_fields(body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    doc = {"id": new_id(), **fields, "read": False, "created_at": now_iso(), "source": "contact_form"}
+    doc["crm_contact_id"] = await link_enquiry_contact(db, doc)
     await db.enquiries.insert_one(dict(doc))
-    await send_email(db, "admin", f"New Enquiry: {doc['subject']}", doc["message"], kind="enquiry")
+    details = "\n".join([f"Name: {doc['name']}", f"Mobile: {doc['mobile']}",
+                         f"Email: {doc['email']}", f"State: {doc['state']}",
+                         f"District: {doc['district']}", f"Location: {doc['location']}", "", doc["message"]])
+    await send_email(db, "admin", f"New Enquiry: {doc['subject']}", details, kind="enquiry")
     doc.pop("_id", None)
     return {"submitted": True}
 

@@ -1,3 +1,4 @@
+import StateDistrictFields from "@/components/admin/StateDistrictFields";
 import CompanyLinks from "@/components/CompanyLinks";
 import React, { useState } from "react";
 import { api, apiError } from "@/lib/api";
@@ -12,7 +13,7 @@ import { MapPin, Phone, Mail, MessageCircle, Clock } from "lucide-react";
 
 export default function Contact() {
   const { data: company } = useSettings("company");
-  const [form, setForm] = useState({ name: "", mobile: "", email: "", subject: "", message: "" });
+  const [form, setForm] = useState({ name: "", mobile: "", email: "", state: "", district: "", location: "", subject: "", message: "" });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const submit = async (e) => {
@@ -21,7 +22,7 @@ export default function Contact() {
     try {
       await api.post("/enquiries", form);
       toast.success("Message sent! We'll get back to you soon.");
-      setForm({ name: "", mobile: "", email: "", subject: "", message: "" });
+      setForm({ name: "", mobile: "", email: "", state: "", district: "", location: "", subject: "", message: "" });
     } catch (e) { toast.error(apiError(e)); }
   };
 
@@ -45,6 +46,8 @@ export default function Contact() {
             <div><Label>Name</Label><Input value={form.name} onChange={(e) => set("name", e.target.value)} data-testid="contact-name" /></div>
             <div><Label>Mobile</Label><Input value={form.mobile} onChange={(e) => set("mobile", e.target.value)} data-testid="contact-mobile" /></div>
           </div>
+          <div className="grid sm:grid-cols-2 gap-4"><StateDistrictFields idPrefix="contact" state={form.state} district={form.district} onChange={(state,district)=>setForm(f=>({...f,state,district}))}/></div>
+          <div><Label>Location</Label><Input value={form.location} onChange={e=>set("location",e.target.value)} /></div>
           <div><Label>Email</Label><Input value={form.email} onChange={(e) => set("email", e.target.value)} /></div>
           <div><Label>Subject</Label><Input value={form.subject} onChange={(e) => set("subject", e.target.value)} /></div>
           <div><Label>Message</Label><Textarea rows={4} value={form.message} onChange={(e) => set("message", e.target.value)} data-testid="contact-message" /></div>

@@ -18,12 +18,12 @@ export function AdminEnquiries() {
       <h1 className="font-heading text-2xl font-bold text-vm-ink mb-6">Contact Enquiries</h1>
       <div className="border border-[#E2E8F0] rounded-lg overflow-x-auto bg-white">
         <Table>
-          <TableHeader><TableRow className="bg-vm-bg"><TableHead>Name</TableHead><TableHead>Mobile</TableHead><TableHead>Subject</TableHead><TableHead>Message</TableHead><TableHead>Date</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow className="bg-vm-bg"><TableHead>Name</TableHead><TableHead>Mobile</TableHead><TableHead>State</TableHead><TableHead>District</TableHead><TableHead>Location</TableHead><TableHead>Subject</TableHead><TableHead>Message</TableHead><TableHead>Date</TableHead></TableRow></TableHeader>
           <TableBody>
-            {isLoading ? <TableRow><TableCell colSpan={5} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline text-slate-400" /></TableCell></TableRow>
-              : (data || []).length === 0 ? <TableRow><TableCell colSpan={5} className="text-center py-10 text-slate-400">No enquiries yet.</TableCell></TableRow>
+            {isLoading ? <TableRow><TableCell colSpan={8} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline text-slate-400" /></TableCell></TableRow>
+              : (data || []).length === 0 ? <TableRow><TableCell colSpan={8} className="text-center py-10 text-slate-400">No enquiries yet.</TableCell></TableRow>
               : data.map((e) => (
-                <TableRow key={e.id}><TableCell className="font-medium text-vm-ink">{e.name}<br /><span className="text-xs text-slate-400">{e.email}</span></TableCell><TableCell className="text-sm">{e.mobile}</TableCell><TableCell className="text-sm">{e.subject}</TableCell><TableCell className="text-sm max-w-xs truncate">{e.message}</TableCell><TableCell className="text-sm text-slate-500">{new Date(e.created_at).toLocaleDateString()}</TableCell></TableRow>
+                <TableRow key={e.id}><TableCell className="font-medium text-vm-ink">{e.name}<br /><span className="text-xs text-slate-400">{e.email}</span></TableCell><TableCell className="text-sm">{e.mobile}</TableCell><TableCell>{e.state||"—"}</TableCell><TableCell>{e.district||"—"}</TableCell><TableCell>{e.location||"—"}</TableCell><TableCell className="text-sm">{e.subject}</TableCell><TableCell className="text-sm max-w-xs truncate">{e.message}</TableCell><TableCell className="text-sm text-slate-500">{new Date(e.created_at).toLocaleDateString()}</TableCell></TableRow>
               ))}
           </TableBody>
         </Table>
