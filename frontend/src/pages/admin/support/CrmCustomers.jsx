@@ -110,7 +110,7 @@ async function downloadTemplate() {
     ["Instructions"], ["Name and primary Phone Number are mandatory. Blank or invalid primary numbers are skipped, even if an additional phone is present."], ["Use a valid 10-digit Indian mobile number, optionally with +91 or 0 prefix."],
     ["Email ID is optional. Enter the customer email address if available."],
     ["Category", ...CATEGORIES], ["Lead Grade", ...GRADES],
-    ["Duplicate mobile numbers are skipped; existing contacts are not overwritten."],
+    ["Duplicate primary/additional mobile numbers are skipped across CRM, registered customers and the uploaded file; existing contacts are never overwritten."],
     ["Customer / Lead status is assigned automatically."],
   ]), "Instructions");
   XLSX.writeFile(wb, "VETMECH-CRM-Import-Template.xlsx");
@@ -125,15 +125,17 @@ function importPhoneIssue(row) {
 function ImportDialog({ open, onOpenChange }) {
   const [rows, setRows] = useState([]);
   const [result, setResult] = useState(null);
+  const [validation, setValidation] = useState(null);
   const [reading, setReading] = useState(false);
   const [filename, setFilename] = useState("");
   const qc = useQueryClient();
-  const invalidPhones = rows.filter(row=>importPhoneIssue(row));
-  const eligibleCount = rows.length-invalidPhones.length;
-  React.useEffect(() => { if (!open) { setRows([]); setResult(null); setFilename(""); } }, [open]);
+  const errorsByRow = new Map((validation?.errors || []).map(e=>[e.row,e.reason]));
+  const rowIssue = row => errorsByRow.get(row._excel_row) || importPhoneIssue(row);
+  const eligibleCount = validation?.imported || 0;
+  React.useEffect(() => { if (!open) { setRows([]); setResult(null); setValidation(null); setFilename(""); } }, [open]);
   const readFile = async file => {
     if (!file) return;
-    setRows([]); setResult(null); setFilename(file.name); setReading(true);
+    setRows([]); setResult(null); setValidation(null); setFilename(file.name); setReading(true);
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error("File must be 5 MB or smaller");
       const XLSX = await import("xlsx");
@@ -154,8 +156,9 @@ function ImportDialog({ open, onOpenChange }) {
           if (row[key]) row[key] = options.find(v => v.toLowerCase() === row[key].toLowerCase()) || row[key];
         }
       }
-      setRows(parsed);
-    } catch (e) { toast.error(e.message || "Cannot read Excel file"); }
+      const checked = (await api.post("/crm/customers/import", {rows:parsed,dry_run:true})).data;
+      setValidation(checked); setRows(parsed);
+    } catch (e) { toast.error(apiError(e) || e.message || "Cannot validate Excel file"); }
     finally { setReading(false); }
   };
   const upload = useMutation({
@@ -166,14 +169,14 @@ function ImportDialog({ open, onOpenChange }) {
   return <Dialog open={open} onOpenChange={v => { if (!upload.isPending && !reading) onOpenChange(v); }}>
     <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Import CRM Contacts from Excel</DialogTitle></DialogHeader>
-      <p className="text-sm text-slate-600">Primary Phone Number is mandatory. Missing or invalid primary numbers are skipped. Existing CRM contacts are not overwritten.</p>
+      <p className="text-sm text-slate-600">Primary Phone Number is mandatory. Duplicate mobile numbers are checked against CRM, registered customers and this file before import. Existing contacts are not overwritten.</p>
       <Button variant="outline" onClick={() => downloadTemplate().catch(() => toast.error("Template download failed"))}><Download className="w-4 h-4 mr-2" />Download Template</Button>
       <Input type="file" accept=".xlsx,.xls,.csv" disabled={upload.isPending || reading} onChange={e => { readFile(e.target.files?.[0]); e.target.value = ""; }} />
-      {reading && <p className="text-sm">Reading workbook…</p>}
-      {rows.length > 0 && <div><p className="font-semibold mb-2">{filename} · {eligibleCount} with valid primary number · {invalidPhones.length} skipped</p>
-        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Excel Row", "Name", "Phone", "Email ID", "Category", "Grade", "Validation"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i} className={importPhoneIssue(r)?"bg-red-50":""}><TableCell>{r._excel_row}</TableCell><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone||"—"}</TableCell><TableCell>{r.email || "—"}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell><TableCell className={importPhoneIssue(r)?"text-red-700":"text-slate-600"}>{importPhoneIssue(r)||"Phone valid"}</TableCell></TableRow>)}</TableBody></Table></div>
-        {!result&&invalidPhones.length>0&&<div className="mt-3 max-h-40 overflow-auto border rounded p-2 text-sm text-red-700">{invalidPhones.map(r=><p key={r._excel_row}>Excel row {r._excel_row}: {importPhoneIssue(r)} — skipped</p>)}</div>}
-        {!result && <Button className={PRIMARY + " mt-3"} disabled={upload.isPending||eligibleCount===0} onClick={() => upload.mutate()}>{upload.isPending ? "Importing…" : "Import " + eligibleCount + " Eligible Contacts"}</Button>}
+      {reading && <p className="text-sm">Reading workbook and checking mobile numbers…</p>}
+      {rows.length > 0 && <div><p className="font-semibold mb-2">{filename} · {eligibleCount} eligible · {validation?.duplicates||0} duplicate · {validation?.invalid||0} invalid</p>
+        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Excel Row", "Name", "Phone", "Email ID", "Category", "Grade", "Validation"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i} className={rowIssue(r)?"bg-red-50":""}><TableCell>{r._excel_row}</TableCell><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone||"—"}</TableCell><TableCell>{r.email || "—"}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell><TableCell className={rowIssue(r)?"text-red-700":"text-slate-600"}>{rowIssue(r)||"Eligible"}</TableCell></TableRow>)}</TableBody></Table></div>
+        {!result&&validation?.errors?.length>0&&<div className="mt-3 max-h-40 overflow-auto border rounded p-2 text-sm text-red-700">{validation.errors.map((r,i)=><p key={i}>Excel row {r.row}: {r.reason}</p>)}</div>}
+        {!result && <Button className={PRIMARY + " mt-3"} disabled={upload.isPending||!validation||eligibleCount===0} onClick={() => upload.mutate()}>{upload.isPending ? "Importing…" : "Import " + eligibleCount + " Eligible Contacts"}</Button>}
       </div>}
       {result && <div className="border rounded-lg p-3 text-sm space-y-2">
         <p className="font-bold">Import Summary</p><p>{result.imported} imported ({result.customers} customers, {result.leads} leads) · {result.duplicates} duplicates skipped · {result.invalid} invalid</p>

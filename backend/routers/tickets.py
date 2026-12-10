@@ -587,8 +587,10 @@ async def import_crm(body: dict = Body(...), admin=Depends(require_tickets)):
     rows = body.get("rows")
     if not isinstance(rows, list) or not rows or len(rows) > 1000:
         raise HTTPException(status_code=400, detail="Provide between 1 and 1000 contact rows")
+    dry_run = body.get("dry_run") is True
     known = await _crm_existing_phones()
     registered = await _crm_registered_phones()
+    batch_phones = set()
     result = {"imported": 0, "duplicates": 0, "invalid": 0, "customers": 0, "leads": 0, "errors": []}
     for index, row in enumerate(rows, start=2):
         if isinstance(row, dict) and type(row.get("_excel_row")) is int and 2 <= row["_excel_row"] <= 1048576:
@@ -607,18 +609,28 @@ async def import_crm(body: dict = Body(...), admin=Depends(require_tickets)):
             result["errors"].append({"row": index, "reason": str(exc)})
             continue
         phones = contact_phones(fields)
+        reason = None
         if phones & known:
+            reason = "Duplicate existing CRM mobile number (including inactive/deleted); contact skipped"
+        elif phones & registered:
+            reason = "Mobile number already registered as a customer; contact skipped"
+        elif phones & batch_phones:
+            reason = "Duplicate mobile number within this Excel file; contact skipped"
+        if reason:
             result["duplicates"] += 1
-            result["errors"].append({"row": index, "reason": "Duplicate CRM phone number; existing contact unchanged"})
+            result["errors"].append({"row": index, "reason": reason})
             continue
         doc = {"company_name": "", "address": "", "email": "", "alt_phone": "",
                "notes": "", "customer_type": "Other", **fields, "id": new_id(),
                "source": "excel_import", "created_at": now_iso()}
-        await db.crm_customers.insert_one(dict(doc))
-        known.update(phones)
+        if not dry_run:
+            await db.crm_customers.insert_one(dict(doc))
+        batch_phones.update(phones)
         result["imported"] += 1
         result["customers" if phones & registered else "leads"] += 1
-    await log_audit(db, admin, "import", "crm_customer", "bulk", {k: v for k, v in result.items() if k != "errors"})
+    if not dry_run:
+        await log_audit(db, admin, "import", "crm_customer", "bulk", {k: v for k, v in result.items() if k != "errors"})
+    result["dry_run"] = dry_run
     return result
 
 
