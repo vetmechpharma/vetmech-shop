@@ -402,7 +402,9 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
     if len([row for row in await _crm_directory(await _crm_accounts(), admin)
             if number in contact_phones(row)]) != 1:
         raise HTTPException(409, "Mobile number is shared by multiple contacts")
-    from routers.wpp_bridge import enabled
+    from routers.wpp_bridge import enabled, requested
+    if requested() and not enabled():
+        raise HTTPException(503, "Windows connector configuration incomplete")
     if enabled():
         from envelope_samples import SAMPLE_MOBILE
         if number == SAMPLE_MOBILE:
