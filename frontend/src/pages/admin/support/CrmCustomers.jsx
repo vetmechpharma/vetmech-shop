@@ -5,6 +5,7 @@ import { api, apiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import StateDistrictFields from "@/components/admin/StateDistrictFields";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -86,8 +87,8 @@ export function CustomerDialog({ open, onOpenChange, editing, onSaved }) {
           {input("phone", "Phone Number *", "tel", "crm-phone")}
           {input("alt_phone", "Additional Phone Number", "tel")}
           {input("location", "Location")}
-          {input("district", "District")}
-          {input("state", "State")}
+          <StateDistrictFields key={editing?.id || "new-crm"} idPrefix="crm" state={form.state} district={form.district}
+            onChange={(state, district) => setForm(f => ({ ...f, state, district }))} />
           {input("email", "Email (optional)", "email")}
           <div className="sm:col-span-2">{input("address", "Address (optional)")}</div>
           <div className="sm:col-span-2"><Label htmlFor="crm-notes">Notes / Contact Remarks</Label><Textarea id="crm-notes" value={form.notes || ""} onChange={e => set("notes", e.target.value)} /></div>

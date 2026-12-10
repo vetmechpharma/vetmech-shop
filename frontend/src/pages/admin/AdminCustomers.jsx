@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import PasswordInput from "@/components/PasswordInput";
 import { passwordError } from "@/lib/customerAuth.mjs";
 import { Label } from "@/components/ui/label";
+import StateDistrictFields from "@/components/admin/StateDistrictFields";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -242,7 +243,8 @@ function AddCustomerDialog({ open, onOpenChange, onCreated }) {
           <div><Label className="text-xs">Company</Label><Input value={form.company_name} onChange={(e) => set("company_name", e.target.value)} className="mt-1" /></div>
           <div className="col-span-2"><Label className="text-xs">Address</Label><Textarea value={form.address} onChange={(e) => set("address", e.target.value)} className="mt-1" /></div>
           <div><Label className="text-xs">Pincode</Label><Input value={form.pincode} onChange={(e) => set("pincode", e.target.value.replace(/\D/g, ""))} maxLength={6} className="mt-1" /></div>
-          <div><Label className="text-xs">District</Label><Input value={form.district} onChange={(e) => set("district", e.target.value)} className="mt-1" /></div>
+          <StateDistrictFields idPrefix="add-customer" state={form.state} district={form.district}
+            onChange={(state, district) => setForm(f => ({ ...f, state, district }))} />
           <div><Label className="text-xs">Category</Label><Select value={form.category} onValueChange={(v) => set("category", v)}><SelectTrigger className="mt-1" data-testid="add-category"><SelectValue /></SelectTrigger><SelectContent>{CUSTOMER_CATEGORIES.map((x) => <SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}</SelectContent></Select></div>
           <div><Label className="text-xs">Status</Label><Select value={form.status} onValueChange={(v) => set("status", v)}><SelectTrigger className="mt-1" data-testid="add-status"><SelectValue /></SelectTrigger><SelectContent>{CUSTOMER_STATUSES.filter((s) => s.value !== "deleted").map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent></Select></div>
           <div className="col-span-2 space-y-2"><Label className="text-xs">Password *</Label><PasswordInput autoComplete="new-password" value={form.password} onChange={(e) => set("password", e.target.value)} placeholder="At least 8 characters" /></div>
