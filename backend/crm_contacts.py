@@ -64,3 +64,69 @@ def contact_payload(body, existing=None):
             raise ValueError("Invalid lead grade")
         data["lead_grade"] = grade
     return data
+
+
+# CRM activity helpers: calendar days are evaluated in India.
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def crm_today():
+    return datetime.now(IST).date()
+
+
+def crm_date(value):
+    if not value:
+        return None
+    try:
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        if isinstance(value, str) and len(value) == 10:
+            return date.fromisoformat(value)
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).astimezone(IST).date()
+    except (ValueError, TypeError):
+        return None
+
+
+def match_account(contact, by_phone):
+    """Only link a single unambiguous account, even when two numbers are supplied."""
+    matches = {a["id"]: a for p in contact_phones(contact) for a in by_phone.get(p, []) if a.get("id")}
+    return (next(iter(matches.values())), False) if len(matches) == 1 else (None, len(matches) > 1)
+
+
+def order_summary(orders, today):
+    valid = [o for o in orders if o.get("status") != "cancelled"]
+    dated = [(crm_date(o.get("created_at")), str(o.get("created_at") or ""), o) for o in valid]
+    dated = [x for x in dated if x[0] is not None]
+    latest = max(dated, key=lambda x: (x[0], x[1])) if dated else None
+    return {"order_count": len(valid), "cancelled_orders": len(orders) - len(valid),
+            "last_order_at": str(latest[2]["created_at"]) if latest else None,
+            "last_order_days": max(0, (today - latest[0]).days) if latest else None,
+            "last_order_status": latest[2].get("status") if latest else None}
+
+
+def followup_state(contact, as_of):
+    due = crm_date(contact.get("next_followup_date"))
+    if due is None:
+        return "none"
+    return "overdue" if due < as_of else "today" if due == as_of else "upcoming"
+
+
+def order_matches(contact, mode, days):
+    if not mode:
+        return True
+    if contact.get("contact_status") != "Customer" or not contact.get("orders_visible"):
+        return False
+    count, age = contact.get("order_count"), contact.get("last_order_days")
+    if mode == "never":
+        return count == 0
+    if mode == "ordered":
+        return bool(count)
+    if mode == "inactive":
+        return count == 0 or (age is not None and age >= days)
+    if mode == "recent":
+        return age is not None and age < days
+    return False

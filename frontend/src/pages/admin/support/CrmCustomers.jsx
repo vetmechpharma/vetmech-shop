@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import TicketDetailSheet from "@/components/admin/support/TicketDetailSheet";
 import { StatusBadge } from "@/components/admin/support/TicketBadges";
 import { toast } from "sonner";
-import { Loader2, Plus, Eye, Phone, MessageCircle, Mail, MapPin, Search, Download, Upload, Pencil } from "lucide-react";
+import { Loader2, Plus, Eye, Phone, MessageCircle, Mail, MapPin, Search, Download, Upload, Pencil, CalendarClock, ExternalLink } from "lucide-react";
 
 const CATEGORIES = ["Doctor", "Clinic", "Medical", "LI", "Farmer", "Distributor", "Others"];
 const GRADES = ["Bulk Buyer", "New", "Bargainer", "High Priority Customer"];
@@ -171,76 +172,131 @@ function ImportDialog({ open, onOpenChange }) {
   </Dialog>;
 }
 
+const METHODS = ["Call", "WhatsApp", "Email", "Meeting", "Other"];
+const OUTCOMES = ["Connected", "No Answer", "Interested", "Not Interested", "Follow-up Requested", "Order Expected", "Other"];
+const ACCOUNT = [["pending","Pending Approval"],["active","Active"],["suspended","Suspended"],["rejected","Rejected"]];
+const indiaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const dateLabel = value => {
+  if (!value) return "—";
+  const d = new Date(value.length === 10 ? value + "T00:00:00+05:30" : value);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" });
+};
+const orderLabel = v => (v || "").replace(/_/g, " ").replace(/\b\w/g, x => x.toUpperCase());
+const FOLLOWUP_STYLE = { today: "bg-red-100 text-red-800", overdue: "bg-amber-100 text-amber-900", upcoming: "bg-blue-100 text-blue-800", none: "text-slate-400" };
+function SelectFilter({label,value,onChange,options}) {
+  return <label className="block text-xs font-semibold text-slate-600">{label}<select className="mt-1 h-9 w-full rounded border bg-white px-2 text-sm font-normal text-slate-900" value={value} onChange={e => onChange(e.target.value)}>
+    {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+  </select></label>;
+}
+function FollowupBadge({c}) {
+  return c.next_followup_date ? <span className={"rounded px-2 py-1 font-semibold " + FOLLOWUP_STYLE[c.followup_status]}>{dateLabel(c.next_followup_date)} · {c.followup_status === "today" ? "Due" : orderLabel(c.followup_status)}</span> : <span className="text-slate-400">Not scheduled</span>;
+}
+function FollowupDialog({ contact, onClose }) {
+  const qc = useQueryClient();
+  const [action, setAction] = useState("contact");
+  const [method, setMethod] = useState("Call");
+  const [outcome, setOutcome] = useState("Connected");
+  const [due, setDue] = useState("");
+  const [notes, setNotes] = useState("");
+  React.useEffect(() => { setAction("contact"); setMethod("Call"); setOutcome("Connected"); setDue(contact?.next_followup_date || ""); setNotes(""); }, [contact]);
+  const mutation = useMutation({
+    mutationFn: async () => (await api.post("/crm/customers/" + contact.id + "/followups", {action, method, outcome, notes, next_followup_date: action === "clear" ? null : due || null})).data,
+    onSuccess: () => { qc.invalidateQueries({queryKey:["crm-customers"]}); qc.invalidateQueries({queryKey:["crm-customer"]}); toast.success("Follow-up saved"); onClose(); },
+    onError: e => toast.error(apiError(e)),
+  });
+  return <Dialog open={!!contact} onOpenChange={v => {if (!v && !mutation.isPending) onClose();}}>
+    <DialogContent className="max-w-md">
+      <DialogHeader><DialogTitle>Contact / Follow-up · {contact?.contact_name}</DialogTitle></DialogHeader>
+      <form className="space-y-3" onSubmit={e => {e.preventDefault(); mutation.mutate();}}>
+        <SelectFilter label="Action" value={action} onChange={setAction} options={[[ "contact","Log contact attempt"],["schedule","Schedule / reschedule follow-up"],["clear","Clear next follow-up"]]}/>
+        {action === "contact" && <div className="grid grid-cols-2 gap-2">
+          <SelectFilter label="Method" value={method} onChange={setMethod} options={METHODS.map(v=>[v,v])}/>
+          <SelectFilter label="Outcome" value={outcome} onChange={setOutcome} options={OUTCOMES.map(v=>[v,v])}/>
+        </div>}
+        {action !== "clear" && <label className="block text-sm">Next follow-up date <Input type="date" value={due} onChange={e=>setDue(e.target.value)} required={action==="schedule" || outcome==="Follow-up Requested"}/></label>}
+        <label className="block text-sm">Remarks <Textarea value={notes} onChange={e=>setNotes(e.target.value)} maxLength={2000} placeholder="Customer request, discussion or next step"/></label>
+        <p className="text-xs text-slate-500">Only a logged contact attempt increases the contact count. Scheduling alone does not. Leave the date empty after a contact to clear its reminder.</p>
+        <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={mutation.isPending} onClick={onClose}>Cancel</Button><Button type="submit" className={PRIMARY} disabled={mutation.isPending}>Save</Button></div>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
 export default function CrmCustomers() {
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const [category, setCategory] = useState("");
-  const [grade, setGrade] = useState("");
+  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [detailId, setDetailId] = useState(null);
   const [ticketId, setTicketId] = useState(null);
+  const [followContact, setFollowContact] = useState(null);
+  const f = filters;
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["crm-customers", q, status, category, grade, page],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q: q || undefined, contact_status: status || undefined, category: category || undefined, lead_grade: grade || undefined, page, limit: 50 } })).data,
+    queryKey: ["crm-customers", filters, page],
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
     staleTime: 0, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
-  const filter = setter => value => { setter(value); setPage(1); };
+  const set = (key,value) => {setFilters(old=>({...old,[key]:value}));setPage(1);};
+  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
   const counts = data?.counts || {};
-  return <div className="space-y-5">
+  const canOrders = data?.permissions?.orders;
+  const canCustomers = data?.permissions?.customers;
+  const choice = (key,label,options) => <SelectFilter label={label} value={f[key]} onChange={v=>set(key,v)} options={options}/>;
+  const cards = [["All Contacts","status","",(counts.Customer||0)+(counts.Lead||0)],["Customers","status","Customer",counts.Customer],["Leads","status","Lead",counts.Lead],["Due on date","followup","today",counts.today],["Overdue","followup","overdue",counts.overdue],["Upcoming","followup","upcoming",counts.upcoming],...(canOrders?[["Never ordered","order","never",counts.never],["Inactive / no order","order","inactive",counts.inactive]]:[])];
+  const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Location","District","State","Grade","Email","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
+  return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
-      <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Simple contact directory · Customers and Leads</p></div>
-      <div className="flex gap-2 flex-wrap">
-        <Button variant="outline" onClick={() => setImportOpen(true)}><Upload className="w-4 h-4 mr-2" />Import Excel</Button>
-        <Button className={PRIMARY} onClick={() => { setEditing(null); setDialog(true); }} data-testid="add-customer"><Plus className="w-4 h-4 mr-2" />Add Contact</Button>
+      <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
+      <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
+    </div>
+    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
+      {cards.map(([label,key,value,count])=><button type="button" key={label} onClick={()=>set(key,value)} className={"text-left border rounded-lg p-3 bg-white "+(f[key]===value?"border-red-600 ring-1 ring-red-600":"border-slate-200")}><span className="text-xs font-semibold text-slate-600">{label}</span><span className="block text-2xl font-bold mt-1 text-slate-900">{isLoading?"—":count||0}</span></button>)}
+    </div>
+    <div className="bg-white border rounded-lg p-3 space-y-3">
+      <div className="flex justify-between items-center"><h2 className="font-bold text-sm">Filters</h2><Button size="sm" variant="outline" onClick={reset}>Clear all filters</Button></div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+        <label className="text-xs font-semibold text-slate-600 col-span-2">Search contact<div className="relative mt-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><Input className="pl-9 h-9" placeholder="Name, phone, district, state..." value={f.q} onChange={e=>set("q",e.target.value)} data-testid="crm-search"/></div></label>
+        {choice("status","CRM status",[["","All"],["Customer","Customer"],["Lead","Lead"]])}
+        {choice("category","Category",[["","All"],...CATEGORIES.map(x=>[x,x])])}
+        {choice("grade","Lead grade",[["","All"],...GRADES.map(x=>[x,x])])}
+        {canCustomers&&choice("account","Customer 360 account",[["","All"],...ACCOUNT])}
+        {canOrders&&choice("order","Order activity",[["","All"],["ordered","Has orders"],["never","No order till date"],["inactive","No order in last N days (incl. never)"],["recent","Ordered in last N days"]])}
+        {canOrders&&<label className="text-xs font-semibold text-slate-600">Order inactivity days<Input className="mt-1 h-9" type="number" min="1" max="3650" value={f.days} onChange={e=>set("days",e.target.value)}/></label>}
+        {canOrders&&choice("lastStatus","Last order status",[["","All"],...Array.from(new Set([...(data?.order_statuses||[]),...(f.lastStatus?[f.lastStatus]:[])])).map(x=>[x,orderLabel(x)])])}
+        {choice("followup","Follow-up status",[["","All"],["due","Due on or before date"],["today","Due on selected date"],["overdue","Overdue"],["upcoming","Upcoming"],["none","Not scheduled"]])}
+        <label className="text-xs font-semibold text-slate-600">Follow-up as of (IST)<Input className="mt-1 h-9" type="date" value={f.asOf||data?.as_of||indiaToday()} onChange={e=>set("asOf",e.target.value)}/></label>
+        <label className="text-xs font-semibold text-slate-600">Min. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.min} onChange={e=>set("min",e.target.value)} placeholder="Any"/></label>
+        <label className="text-xs font-semibold text-slate-600">Max. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.max} onChange={e=>set("max",e.target.value)} placeholder="Any"/></label>
       </div>
+      <p className="text-xs text-slate-500">Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Scroll horizontally to see all columns.</p>
     </div>
-    <div className="grid grid-cols-3 gap-2 sm:gap-4">
-      {[["All Contacts", "", (counts.Customer || 0) + (counts.Lead || 0)], ["Customers", "Customer", counts.Customer || 0], ["Leads", "Lead", counts.Lead || 0]].map(([label, value, count]) =>
-        <button type="button" key={label} onClick={() => filter(setStatus)(value)} className={"text-left border rounded-lg p-3 sm:p-4 bg-white " + (status === value ? "border-red-600 ring-1 ring-red-600" : "border-slate-200")}>
-          <span className="text-xs sm:text-sm font-semibold text-slate-600">{label}</span><span className="block text-xl sm:text-3xl font-bold mt-1 text-slate-900">{isLoading ? "—" : count}</span>
-        </button>)}
-    </div>
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-      <div className="relative"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><Input className="pl-9" placeholder="Search name, mobile, location…" value={q} onChange={e => filter(setQ)(e.target.value)} data-testid="crm-search" /></div>
-      <Choice value={status} onChange={filter(setStatus)} options={["Customer", "Lead"]} placeholder="All statuses" />
-      <Choice value={category} onChange={filter(setCategory)} options={CATEGORIES} placeholder="All categories" />
-      <Choice value={grade} onChange={filter(setGrade)} options={GRADES} placeholder="All grades" />
-    </div>
-    <div className="border border-slate-200 rounded-lg overflow-x-auto bg-white">
-      <Table><TableHeader><TableRow className="bg-slate-100">
-        {["Status", "Name", "Job / Organisation", "Category", "Phone / Additional", "Location / District / State", "Lead Grade", "Actions"].map(h => <TableHead className="font-bold whitespace-nowrap" key={h}>{h}</TableHead>)}
-      </TableRow></TableHeader><TableBody>
-        {isLoading ? <TableRow><TableCell colSpan={8} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline" /></TableCell></TableRow>
-          : isError ? <TableRow><TableCell colSpan={8} className="text-center py-8">Unable to load contacts. <Button variant="outline" onClick={() => refetch()}>Retry</Button></TableCell></TableRow>
-          : !(data?.items || []).length ? <TableRow><TableCell colSpan={8} className="text-center py-8 text-slate-500">No matching contacts</TableCell></TableRow>
-          : data.items.map(c => <TableRow key={c.id} data-testid={"crm-row-" + c.id}>
-            <TableCell><ContactBadge status={c.contact_status} /></TableCell>
-            <TableCell className="font-bold min-w-[135px]">{[c.prefix, c.contact_name].filter(Boolean).join(" ")}{c.source === "whatsapp" && <span className="block text-xs text-emerald-700">WhatsApp</span>}</TableCell>
-            <TableCell className="min-w-[125px]">{c.job || "—"}{c.company_name && <div className="text-xs text-slate-500">{c.company_name}</div>}</TableCell>
-            <TableCell>{c.category || "Others"}</TableCell>
-            <TableCell className="whitespace-nowrap font-medium">{c.phone || "—"}{c.alt_phone && <div className="text-xs text-slate-500">{c.alt_phone}</div>}</TableCell>
-            <TableCell className="min-w-[130px]">{[c.location, c.district, c.state].filter(Boolean).join(", ") || "—"}</TableCell>
-            <TableCell><GradeBadge grade={c.lead_grade} /></TableCell>
-            <TableCell><div className="flex items-center gap-1">
-              <Button size="icon" variant="ghost" aria-label="View contact" onClick={() => setDetailId(c.id)}><Eye className="w-4 h-4" /></Button>
-              <Button size="icon" variant="ghost" aria-label="Edit contact" onClick={() => { setEditing(c); setDialog(true); }}><Pencil className="w-4 h-4" /></Button>
-              {c.phone && <a href={"tel:" + c.phone} aria-label="Call contact" className="p-2 text-slate-600"><Phone className="w-4 h-4" /></a>}
-              {mobile(c.phone) && <a href={"https://wa.me/91" + mobile(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp contact" className="p-2 text-emerald-700"><MessageCircle className="w-4 h-4" /></a>}
-            </div></TableCell>
-          </TableRow>)}
+    <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
+      <Table className="text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i===0?"sticky left-0 z-10 bg-slate-100":"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
+        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts. <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts</TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
+          <TableCell className="sticky left-0 z-10 bg-white"><ContactBadge status={c.contact_status}/></TableCell>
+          <TableCell>{c.account_match_ambiguous?"Multiple matches":c.account_status_label||(c.contact_status==="Customer"?"Restricted":"—")}</TableCell>
+          <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
+          {["job","company_name","category","phone","alt_phone","location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
+          <TableCell><GradeBadge grade={c.lead_grade}/></TableCell>
+          {["email","address","notes","source"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
+          <TableCell>{c.contact_status==="Lead"?"—":!c.orders_visible?"Restricted":c.order_count===0?<span className="font-bold text-red-700">No order till date</span>:dateLabel(c.last_order_at)}</TableCell>
+          <TableCell className="font-bold">{c.last_order_days==null?"—":c.last_order_days+" days"}</TableCell><TableCell>{c.orders_visible?c.order_count:"—"}</TableCell><TableCell>{orderLabel(c.last_order_status)||"—"}</TableCell>
+          <TableCell><Button variant="ghost" size="sm" onClick={()=>setDetailId(c.id)}>{c.contact_count||0}</Button></TableCell><TableCell>{dateLabel(c.last_contact_at)}</TableCell><TableCell>{c.last_contact_outcome||"—"}</TableCell><TableCell><FollowupBadge c={c}/></TableCell>
+          <TableCell><div className="flex items-center gap-1">
+            <Button size="icon" variant="ghost" aria-label="Log contact or follow-up" title="Log contact or follow-up" onClick={()=>setFollowContact(c)}><CalendarClock className="w-4 h-4 text-red-700"/></Button>
+            {c.registered_customer_id&&<Link className="inline-flex items-center gap-1 font-semibold text-red-700 px-2" to={"/admin/customers/"+encodeURIComponent(c.registered_customer_id)+"/360"}>360<ExternalLink className="w-3 h-3"/></Link>}
+            <Button size="icon" variant="ghost" aria-label="View contact" onClick={()=>setDetailId(c.id)}><Eye className="w-4 h-4"/></Button><Button size="icon" variant="ghost" aria-label="Edit contact" onClick={()=>{setEditing(c);setDialog(true);}}><Pencil className="w-4 h-4"/></Button>
+            {c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{mobile(c.phone)&&<a href={"https://wa.me/91"+mobile(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp contact" className="p-2 text-emerald-700"><MessageCircle className="w-4 h-4"/></a>}
+          </div></TableCell>
+        </TableRow>)}
       </TableBody></Table>
     </div>
-    <div className="flex items-center justify-between flex-wrap gap-2 text-sm text-slate-600">
-      <span>{data?.total || 0} contacts · Page {data?.page || page} of {Math.max(1, data?.pages || 1)}</span>
-      <div className="flex gap-2"><Button variant="outline" disabled={page <= 1 || isLoading} onClick={() => setPage(p => p - 1)}>Previous</Button><Button variant="outline" disabled={page >= (data?.pages || 1) || isLoading} onClick={() => setPage(p => p + 1)}>Next</Button></div>
-    </div>
-    <CustomerDialog open={dialog} onOpenChange={setDialog} editing={editing} />
-    <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
-    <CustomerProfile id={detailId} onClose={() => setDetailId(null)} onEdit={c => { setDetailId(null); setEditing(c); setDialog(true); }} onOpenTicket={setTicketId} />
-    <TicketDetailSheet id={ticketId} onClose={() => setTicketId(null)} />
+    <div className="flex justify-between items-center flex-wrap text-sm text-slate-600"><span>{data?.total||0} contacts · Page {data?.page||page} of {Math.max(1,data?.pages||1)}</span><div className="flex gap-2"><Button variant="outline" disabled={page<=1||isLoading} onClick={()=>setPage(p=>p-1)}>Previous</Button><Button variant="outline" disabled={page>=(data?.pages||1)||isLoading} onClick={()=>setPage(p=>p+1)}>Next</Button></div></div>
+    <CustomerDialog open={dialog} onOpenChange={setDialog} editing={editing}/>
+    <ImportDialog open={importOpen} onOpenChange={setImportOpen}/>
+    <CustomerProfile id={detailId} onClose={()=>setDetailId(null)} onEdit={c=>{setDetailId(null);setEditing(c);setDialog(true);}} onOpenTicket={setTicketId}/>
+    <FollowupDialog contact={followContact} onClose={()=>setFollowContact(null)}/>
+    <TicketDetailSheet id={ticketId} onClose={()=>setTicketId(null)}/>
   </div>;
 }
 
@@ -261,6 +317,15 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
             </div>
             <div className="text-sm text-slate-500 mt-3 flex gap-2"><MapPin className="w-4 h-4 flex-shrink-0" />{[c.location, c.district, c.state, c.address].filter(Boolean).join(', ')}</div>{c.notes && <p className="text-sm mt-3 whitespace-pre-wrap">{c.notes}</p>}
 
+            <div className="mt-5 border rounded-lg p-3 text-sm space-y-2">
+              <h4 className="font-bold">CRM Contact History · {c.contact_count || 0} attempts</h4>
+              <p>Last contact: {dateLabel(c.last_contact_at)} · {c.last_contact_outcome || "—"}</p>
+              <p>Next follow-up: <FollowupBadge c={c}/></p>
+              {c.registered_customer_id && <Link className="text-red-700 font-bold" to={"/admin/customers/"+encodeURIComponent(c.registered_customer_id)+"/360"}>Open Customer 360</Link>}
+              {c.orders_visible && <p>{c.order_count === 0 ? "No order till date" : "Last order: "+dateLabel(c.last_order_at)+" · "+(c.last_order_days??"—")+" days"} · {c.order_count} orders</p>}
+              {(c.crm_followups||[]).map(a=><div className="border-t pt-2" key={a.id}><p className="font-medium">{dateLabel(a.at)} · {a.action==="contact"?a.method+" · "+a.outcome:orderLabel(a.action)} · {a.actor}</p>{a.notes&&<p className="whitespace-pre-wrap">{a.notes}</p>}{a.next_followup_date&&<p className="text-slate-500">Follow-up: {dateLabel(a.next_followup_date)}</p>}</div>)}
+              {!c.crm_followups?.length&&<p className="text-slate-500">No CRM contact history yet.</p>}
+            </div>
             <div className="grid grid-cols-5 gap-2 mt-5 text-center">
               {[["Total", c.stats.total], ["Open", c.stats.open], ["Pending", c.stats.pending], ["Done", c.stats.completed], ["Overdue", c.stats.overdue]].map(([l, v]) => (
                 <div key={l} className="bg-vm-bg rounded-lg py-2"><p className="font-heading font-bold text-vm-ink">{v}</p><p className="text-[10px] text-slate-500">{l}</p></div>

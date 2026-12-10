@@ -90,7 +90,7 @@ async def customer_360(cid: str, section: Literal["timeline", "orders", "pending
                 totals["ordered_value_paise"] += money(order.get("sales_value"))
                 for line in order.get("items", []):
                     products[(line.get("product_name", "Product"), str(line.get("pack_size", "")), line.get("unit", ""))] += int(line.get("qty", 0))
-            if order.get("created_at") and (not totals["last_order_at"] or order["created_at"] > totals["last_order_at"]):
+            if not cancelled and order.get("created_at") and (not totals["last_order_at"] or order["created_at"] > totals["last_order_at"]):
                 totals["last_order_at"] = order["created_at"]
             detail = ", ".join(f"{line.get('product_name', 'Product')} × {line.get('qty', 0)}" for line in order.get("items", []))
             row = record("order:" + oid, "order", order.get("created_at"), number, detail, order.get("status"), money(order.get("sales_value")), order_link)
