@@ -8,6 +8,7 @@ from typing import Optional
 from db import db, paginate
 from security import require_module, get_current_admin
 from helpers import new_id, now_iso, log_audit, send_whatsapp
+from crm_contacts import contact_payload, contact_phones, contact_view, registered_phones
 
 router = APIRouter(prefix="/api", tags=["tickets"])
 require_tickets = require_module("tickets")
@@ -248,19 +249,64 @@ async def staff(admin=Depends(require_tickets)):
 
 
 # =============== CRM CUSTOMERS ===============
+async def _crm_registered_phones():
+    numbers = set()
+    async for account in db.customers.find(
+        {"status": {"$ne": "deleted"}}, {"_id": 0, "mobile": 1, "normalized_mobile": 1}
+    ):
+        numbers.update(registered_phones(account))
+    return numbers
+
+
+async def _crm_existing_phones(exclude_id=None):
+    numbers = set()
+    query = {"id": {"$ne": exclude_id}} if exclude_id else {}
+    async for contact in db.crm_customers.find(query, {"_id": 0, "phone": 1, "alt_phone": 1}):
+        numbers.update(contact_phones(contact))
+    return numbers
+
+
+def _crm_payload(body, existing=None):
+    try:
+        return contact_payload(body, existing)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/crm/customers")
 async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
+                   category: Optional[str] = None, lead_grade: Optional[str] = None,
+                   contact_status: Optional[str] = None,
                    page: int = 1, limit: int = 50, admin=Depends(require_tickets)):
     query = {}
     if customer_type:
         query["customer_type"] = customer_type
     if q:
-        rx = {"$regex": re.escape(q), "$options": "i"}
-        query["$or"] = [{"contact_name": rx}, {"company_name": rx}, {"phone": rx}, {"email": rx}]
-    res = await paginate(db.crm_customers, query, page, limit)
-    for c in res["items"]:
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        query["$or"] = [{field: rx} for field in (
+            "contact_name", "company_name", "phone", "alt_phone", "email", "job",
+            "location", "district", "state", "prefix"
+        )]
+    page, limit = max(page, 1), max(1, min(limit, 200))
+    registered = await _crm_registered_phones()
+    counts = {"Customer": 0, "Lead": 0}
+    total, items = 0, []
+    async for raw in db.crm_customers.find(query, {"_id": 0}).sort("created_at", -1):
+        c = contact_view(raw, registered)
+        if category and c["category"] != category:
+            continue
+        if lead_grade and c["lead_grade"] != lead_grade:
+            continue
+        counts[c["contact_status"]] += 1
+        if contact_status and c["contact_status"] != contact_status:
+            continue
+        if (page - 1) * limit <= total < page * limit:
+            items.append(c)
+        total += 1
+    for c in items:
         c["ticket_count"] = await db.tickets.count_documents({"customer_id": c["id"]})
-    return res
+    return {"items": items, "total": total, "page": page, "limit": limit,
+            "pages": (total + limit - 1) // limit, "counts": counts}
 
 
 @router.get("/crm/customers/{cid}")
@@ -283,27 +329,67 @@ async def get_crm(cid: str, admin=Depends(require_tickets)):
             timeline.append({**a, "ticket_number": t["ticket_number"]})
     timeline.sort(key=lambda x: x["at"], reverse=True)
     c["timeline"] = timeline[:30]
-    return c
+    return contact_view(c, await _crm_registered_phones())
 
 
 @router.post("/crm/customers")
 async def create_crm(body: dict = Body(...), admin=Depends(require_tickets)):
-    doc = {"id": new_id(), "contact_name": body.get("contact_name", ""),
-           "company_name": body.get("company_name", ""), "address": body.get("address", ""),
-           "email": body.get("email", ""), "phone": body.get("phone", ""),
-           "alt_phone": body.get("alt_phone", ""), "customer_type": body.get("customer_type", "Other"),
-           "notes": body.get("notes", ""), "is_demo": body.get("is_demo", False), "created_at": now_iso()}
+    fields = _crm_payload(body)
+    if contact_phones(fields) & await _crm_existing_phones():
+        raise HTTPException(status_code=409, detail="A CRM contact already uses this mobile number")
+    doc = {"company_name": "", "address": "", "email": "", "alt_phone": "",
+           "notes": "", "customer_type": "Other", **fields, "id": new_id(),
+           "is_demo": body.get("is_demo", False), "source": "manual", "created_at": now_iso()}
     await db.crm_customers.insert_one(dict(doc))
     await log_audit(db, admin, "create", "crm_customer", doc["id"], {"name": doc["contact_name"]})
-    doc.pop("_id", None)
-    return doc
+    return contact_view(doc, await _crm_registered_phones())
+
+
+@router.post("/crm/customers/import")
+async def import_crm(body: dict = Body(...), admin=Depends(require_tickets)):
+    rows = body.get("rows")
+    if not isinstance(rows, list) or not rows or len(rows) > 1000:
+        raise HTTPException(status_code=400, detail="Provide between 1 and 1000 contact rows")
+    known = await _crm_existing_phones()
+    registered = await _crm_registered_phones()
+    result = {"imported": 0, "duplicates": 0, "invalid": 0, "customers": 0, "leads": 0, "errors": []}
+    for index, row in enumerate(rows, start=2):
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid row")
+            fields = contact_payload(row)
+        except ValueError as exc:
+            result["invalid"] += 1
+            result["errors"].append({"row": index, "reason": str(exc)})
+            continue
+        phones = contact_phones(fields)
+        if phones & known:
+            result["duplicates"] += 1
+            result["errors"].append({"row": index, "reason": "Duplicate CRM phone number; existing contact unchanged"})
+            continue
+        doc = {"company_name": "", "address": "", "email": "", "alt_phone": "",
+               "notes": "", "customer_type": "Other", **fields, "id": new_id(),
+               "source": "excel_import", "created_at": now_iso()}
+        await db.crm_customers.insert_one(dict(doc))
+        known.update(phones)
+        result["imported"] += 1
+        result["customers" if phones & registered else "leads"] += 1
+    await log_audit(db, admin, "import", "crm_customer", "bulk", {k: v for k, v in result.items() if k != "errors"})
+    return result
 
 
 @router.put("/crm/customers/{cid}")
 async def update_crm(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
-    body.pop("id", None); body.pop("_id", None); body.pop("tickets", None); body.pop("stats", None); body.pop("timeline", None)
-    await db.crm_customers.update_one({"id": cid}, {"$set": body})
-    return await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+    current = await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+    if not current:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    fields = _crm_payload(body, current)
+    added = contact_phones({**current, **fields}) - contact_phones(current)
+    if added and added & await _crm_existing_phones(cid):
+        raise HTTPException(status_code=409, detail="A CRM contact already uses this mobile number")
+    await db.crm_customers.update_one({"id": cid}, {"$set": {**fields, "updated_at": now_iso()}})
+    await log_audit(db, admin, "update", "crm_customer", cid)
+    return contact_view({**current, **fields}, await _crm_registered_phones())
 
 
 @router.delete("/crm/customers/{cid}")
