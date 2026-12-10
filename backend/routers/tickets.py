@@ -142,7 +142,11 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
     """Receive only known, active CRM contacts. Never store unknown sender payloads."""
     settings = await db.settings.find_one({"id": "whatsapp"}, {"_id": 0}) or {}
     secret = str(settings.get("webhook_token") or "").strip()
-    if not secret or not hmac.compare_digest(secret, token or ""):
+    bridge = bool(request.headers.get("X-WPP-Bridge-Key"))
+    if bridge:
+        from routers.wpp_bridge import authenticate, session_name
+        authenticate(request)
+    elif not secret or not hmac.compare_digest(secret, token or ""):
         raise HTTPException(401, "Configure a matching webhook secret")
     try:
         raw = await request.json()
@@ -208,7 +212,7 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
     provider_id = pick("message_id", "messageId")
     if not isinstance(provider_id, str):
         provider_id = next((layer["id"] for layer in reversed(layers) if isinstance(layer.get("id"), str)), "")
-    session = str(settings.get("session_id") or "")
+    session = "wpp:" + session_name() if bridge else str(settings.get("session_id") or "")
     mid = hashlib.sha256((session + ":" + number + ":" + provider_id).encode()).hexdigest() if provider_id else new_id()
     message = {"_id": mid, "id": mid, "contact_id": contact["id"], "phone": number,
                "direction": "incoming", "text": text, "media_pending": media,
@@ -398,6 +402,16 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
     if len([row for row in await _crm_directory(await _crm_accounts(), admin)
             if number in contact_phones(row)]) != 1:
         raise HTTPException(409, "Mobile number is shared by multiple contacts")
+    from routers.wpp_bridge import enabled
+    if enabled():
+        from envelope_samples import SAMPLE_MOBILE
+        if number == SAMPLE_MOBILE:
+            raise HTTPException(400, "Sample recipient cannot receive live messages")
+        message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
+                   "text": text.strip(), "status": "queued", "engine": "wppconnect", "unread": False,
+                   "provider_id": "", "actor": admin.get("name", ""), "created_at": now_iso()}
+        await db.crm_whatsapp_messages.insert_one(dict(message))
+        return message
     # The existing gateway text sender logs its result; do not label simulated messages as sent.
     result = await send_whatsapp(db, number, text.strip(), kind="crm_chat")
     message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
