@@ -23,6 +23,14 @@ class CRMContactTests(unittest.TestCase):
         self.assertEqual(contact_view({"customer_type": "Dairy Farm"}, set())["category"], "Farmer")
         self.assertEqual(contact_view({}, set())["lead_grade"], "New")
 
+    def test_private_ai_worker_category(self):
+        for category in ("Private AI Worker", "PRIVATE AI WORKER", "  private   ai worker  "):
+            result = contact_payload({"contact_name": "Example", "phone": "9876543210", "category": category})
+            self.assertEqual(result["category"], "Private AI Worker")
+        self.assertEqual(contact_view({"category": "PRIVATE AI WORKER"}, set())["category"], "Private AI Worker")
+        with self.assertRaises(ValueError):
+            contact_payload({"contact_name": "Example", "phone": "9876543210", "category": "Unknown Category"})
+
     def test_invalid_rows(self):
         for row in ({"contact_name": "", "phone": "9876543210"}, {"contact_name": "Example", "phone": "123"}, {"contact_name": "Example", "phone": "9876543210", "lead_grade": "invalid"}):
             with self.assertRaises(ValueError):

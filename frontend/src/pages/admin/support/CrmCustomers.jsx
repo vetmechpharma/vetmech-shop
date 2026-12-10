@@ -16,7 +16,7 @@ import { StatusBadge } from "@/components/admin/support/TicketBadges";
 import { toast } from "sonner";
 import { Loader2, Plus, Eye, Phone, MessageCircle, Mail, MapPin, Search, Download, Upload, Pencil, CalendarClock, ExternalLink, Trash2, Ban } from "lucide-react";
 
-const CATEGORIES = ["Doctor", "Clinic", "Medical", "LI", "Farmer", "Distributor", "Others"];
+const CATEGORIES = ["Doctor", "Clinic", "Medical", "LI", "Private AI Worker", "Farmer", "Distributor", "Others"];
 const GRADES = ["Bulk Buyer", "New", "Bargainer", "High Priority Customer"];
 const PREFIXES = ["Dr.", "Mr.", "Mrs.", "Ms.", "Prof."];
 const JOBS = ["VAS", "Private Practitioner", "Clinic", "Agency", "Medical", "LI", "Farmer", "Distributor", "Others"];
@@ -154,7 +154,7 @@ function ImportDialog({ open, onOpenChange }) {
       if (!parsed.length || parsed.length > 1000) throw new Error("Upload 1–1000 contact rows at a time");
       for (const row of parsed) {
         for (const [key, options] of [["category", CATEGORIES], ["lead_grade", GRADES]]) {
-          if (row[key]) row[key] = options.find(v => v.toLowerCase() === row[key].toLowerCase()) || row[key];
+          if (row[key]) row[key] = options.find(v => v.toLowerCase() === row[key].trim().replace(/\s+/g, " ").toLowerCase()) || row[key];
         }
       }
       const checked = (await api.post("/crm/customers/import", {rows:parsed,dry_run:true})).data;

@@ -52,3 +52,19 @@ async def test_duplicate_mobile_preview_and_import(client,database):
     again=client.post("/api/crm/customers/import",headers=OWNER,json={"rows":rows})
     assert again.json()["imported"]==0
     assert await database.crm_customers.count_documents({})==4
+
+
+@pytest.mark.asyncio
+async def test_private_ai_worker_import_and_filter(client,database):
+    await database.admin_users.insert_one({"id":"owner","role":"super_admin","name":"Owner","active":True})
+    rows=[{"contact_name":"AI Worker","phone":"9000000006","category":"PRIVATE AI WORKER"}]
+    preview=client.post("/api/crm/customers/import",headers=OWNER,json={"rows":rows,"dry_run":True})
+    assert preview.status_code==200,preview.text
+    assert preview.json()["imported"]==1
+    saved=client.post("/api/crm/customers/import",headers=OWNER,json={"rows":rows})
+    assert saved.status_code==200,saved.text
+    assert saved.json()["imported"]==1
+    result=client.get("/api/crm/customers",headers=OWNER,params={"category":"Private AI Worker"})
+    assert result.status_code==200,result.text
+    assert result.json()["total"]==1
+    assert result.json()["items"][0]["category"]=="Private AI Worker"

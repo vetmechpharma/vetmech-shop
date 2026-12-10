@@ -1,7 +1,7 @@
 """CRM contact fields and registration matching (independent of account approval)."""
 import re
 
-CATEGORIES = ("Doctor", "Clinic", "Medical", "LI", "Farmer", "Distributor", "Others")
+CATEGORIES = ("Doctor", "Clinic", "Medical", "LI", "Private AI Worker", "Farmer", "Distributor", "Others")
 GRADES = ("Bulk Buyer", "New", "Bargainer", "High Priority Customer")
 LEGACY_CATEGORIES = {
     "Veterinary Clinic": "Clinic", "Hospital": "Clinic", "Dairy Farm": "Farmer",
@@ -32,9 +32,15 @@ def registered_phones(customer):
     return {key for value in (customer.get("mobile"), customer.get("normalized_mobile")) if (key := phone_key(value))}
 
 
+def canonical_category(value):
+    label = " ".join(str(value or "").split()).casefold()
+    return next((category for category in CATEGORIES if category.casefold() == label), None)
+
+
 def contact_view(contact, registered):
     result = dict(contact)
-    result["category"] = contact.get("category") or LEGACY_CATEGORIES.get(contact.get("customer_type"), "Others")
+    category = contact.get("category") or LEGACY_CATEGORIES.get(contact.get("customer_type"), "Others")
+    result["category"] = canonical_category(category) or category
     result["lead_grade"] = contact.get("lead_grade") or "New"
     result["contact_status"] = "Customer" if contact_phones(contact) & registered else "Lead"
     return result
@@ -55,7 +61,8 @@ def contact_payload(body, existing=None):
             data[field] = key
     if not existing or "category" in data:
         category = merged.get("category") or LEGACY_CATEGORIES.get(merged.get("customer_type"), "Others")
-        if category not in CATEGORIES:
+        category = canonical_category(category)
+        if category is None:
             raise ValueError("Invalid category")
         data["category"] = category
     if not existing or "lead_grade" in data:
