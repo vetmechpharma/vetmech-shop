@@ -207,3 +207,23 @@ def directory_contacts(stored, accounts, include_registered):
                 if cid not in covered and cid not in seen:
                     seen.add(cid)
                     yield registered_contact(account)
+
+
+async def crm_suppression(db):
+    numbers, ids = set(), set()
+    async for row in db.crm_customers.find({"crm_state": {"$in": ["inactive", "deleted"]}},
+                                           {"_id": 0, "id": 1, "phone": 1, "alt_phone": 1}):
+        numbers.update(contact_phones(row))
+        if row.get("id"):
+            ids.add(row["id"])
+    return numbers, ids
+
+
+def outreach_blocked(row, suppression):
+    numbers, ids = suppression
+    keys = contact_phones(row) | registered_phones(row)
+    keys.update(key for value in (row.get("whatsapp"), row.get("customer_phone"),
+                                  row.get("customer_mobile"), row.get("customer_whatsapp"))
+                if (key := phone_key(value)))
+    return bool(keys & numbers or row.get("id") in ids or row.get("customer_id") in ids
+                or row.get("crm_state") in {"inactive", "deleted"})

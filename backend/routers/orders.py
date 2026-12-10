@@ -623,8 +623,10 @@ async def _run_review_reminders():
     cutoff = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
     base = os.environ.get("APP_BASE_URL") or os.environ.get("SITE_URL") or ""
     orders = await db.orders.find({"status": {"$in": ["delivered", "closed"]}, "review_reminder_sent": {"$ne": True}}, {"_id": 0}).to_list(500)
+    from crm_contacts import crm_suppression, outreach_blocked
+    suppression = await crm_suppression(db)
     for o in orders:
-        if o.get("sample_data"):
+        if o.get("sample_data") or outreach_blocked(o, suppression):
             continue
         da = o.get("delivered_at") or o.get("updated_at") or ""
         if da and da > cutoff:

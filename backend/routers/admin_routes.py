@@ -8,6 +8,7 @@ from db import db, paginate
 from security import (require_module, get_current_admin, hash_password,
                       ROLE_MODULES, ROLE_LABELS, customer_status_label, resolved_status, validate_customer_password)
 from helpers import new_id, now_iso, log_audit, normalize_mobile, send_whatsapp, send_email
+from crm_contacts import crm_suppression, outreach_blocked
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -106,7 +107,9 @@ async def list_customers(category: Optional[str] = None, status: Optional[str] =
         rx = {"$regex": re.escape(q), "$options": "i"}
         query["$or"] = [{"name": rx}, {"mobile": rx}, {"company_name": rx}, {"email": rx}]
     res = await paginate(db.customers, query, page, limit)
+    suppression = await crm_suppression(db)
     for c in res["items"]:
+        c["do_not_contact"] = outreach_blocked(c, suppression)
         c["has_password"] = bool(c.get("password_hash"))
         c.pop("password_hash", None)
         c.pop("password", None)
@@ -126,6 +129,7 @@ async def get_customer(cid: str, admin=Depends(require_module("customers"))):
     cust = await db.customers.find_one({"id": cid}, {"_id": 0})
     if not cust:
         raise HTTPException(status_code=404, detail="Not found")
+    cust["do_not_contact"] = outreach_blocked(cust, await crm_suppression(db))
     cust["has_password"] = bool(cust.pop("password_hash", None))
     cust.pop("password", None)
     cust["status"] = resolved_status(cust)
@@ -390,6 +394,10 @@ async def _customer_reports_data(date_from=None, date_to=None, customer_type=Non
                                        "customer_category": 1, "company_name": 1, "created_at": 1,
                                        "items": 1, "address": 1}).to_list(100000)
     customers = await db.customers.find({}, {"_id": 0}).to_list(100000)
+    suppression = await crm_suppression(db)
+    blocked_ids = {c["id"] for c in customers if outreach_blocked(c, suppression)}
+    customers = [c for c in customers if c.get("id") not in blocked_ids]
+    orders = [o for o in orders if o.get("customer_id") not in blocked_ids and not outreach_blocked(o, suppression)]
     now = datetime.now(timezone.utc)
 
     def oval(o):

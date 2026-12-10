@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import TicketDetailSheet from "@/components/admin/support/TicketDetailSheet";
 import { StatusBadge } from "@/components/admin/support/TicketBadges";
 import { toast } from "sonner";
-import { Loader2, Plus, Eye, Phone, MessageCircle, Mail, MapPin, Search, Download, Upload, Pencil, CalendarClock, ExternalLink } from "lucide-react";
+import { Loader2, Plus, Eye, Phone, MessageCircle, Mail, MapPin, Search, Download, Upload, Pencil, CalendarClock, ExternalLink, Trash2, Ban } from "lucide-react";
 
 const CATEGORIES = ["Doctor", "Clinic", "Medical", "LI", "Farmer", "Distributor", "Others"];
 const GRADES = ["Bulk Buyer", "New", "Bargainer", "High Priority Customer"];
@@ -190,6 +190,7 @@ function SelectFilter({label,value,onChange,options}) {
   </select></label>;
 }
 function FollowupBadge({c}) {
+  if (c.do_not_contact) return <span className="font-bold text-red-800">No more follow-up</span>;
   return c.next_followup_date ? <span className={"rounded px-2 py-1 font-semibold " + FOLLOWUP_STYLE[c.followup_status]}>{dateLabel(c.next_followup_date)} · {c.followup_status === "today" ? "Due" : orderLabel(c.followup_status)}</span> : <span className="text-slate-400">Not scheduled</span>;
 }
 function FollowupDialog({ contact, onClose }) {
@@ -201,29 +202,29 @@ function FollowupDialog({ contact, onClose }) {
   const [notes, setNotes] = useState("");
   React.useEffect(() => { setAction("contact"); setMethod("Call"); setOutcome("Connected"); setDue(contact?.next_followup_date || ""); setNotes(""); }, [contact]);
   const mutation = useMutation({
-    mutationFn: async () => (await api.post("/crm/customers/" + contact.id + "/followups", {action, method, outcome, notes, next_followup_date: action === "clear" ? null : due || null})).data,
-    onSuccess: () => { qc.invalidateQueries({queryKey:["crm-customers"]}); qc.invalidateQueries({queryKey:["crm-customer"]}); toast.success("Follow-up saved"); onClose(); },
+    mutationFn: async () => (await api.post("/crm/customers/" + contact.id + "/followups", {action, method, outcome, notes, next_followup_date: action === "clear" || action === "stop" || (action==="contact"&&outcome==="Not Interested") ? null : due || null})).data,
+    onSuccess: () => { qc.invalidateQueries(); toast.success("Follow-up saved"); onClose(); },
     onError: e => toast.error(apiError(e)),
   });
   return <Dialog open={!!contact} onOpenChange={v => {if (!v && !mutation.isPending) onClose();}}>
     <DialogContent className="max-w-md">
       <DialogHeader><DialogTitle>Contact / Follow-up · {contact?.contact_name}</DialogTitle></DialogHeader>
       <form className="space-y-3" onSubmit={e => {e.preventDefault(); mutation.mutate();}}>
-        <SelectFilter label="Action" value={action} onChange={setAction} options={[[ "contact","Log contact attempt"],["schedule","Schedule / reschedule follow-up"],["clear","Clear next follow-up"]]}/>
+        <SelectFilter label="Action" value={action} onChange={setAction} options={[[ "contact","Log contact attempt"],["schedule","Schedule / reschedule follow-up"],["clear","Clear next follow-up"],["stop","Not Interested — No More Follow-up"]]}/>
         {action === "contact" && <div className="grid grid-cols-2 gap-2">
           <SelectFilter label="Method" value={method} onChange={setMethod} options={METHODS.map(v=>[v,v])}/>
           <SelectFilter label="Outcome" value={outcome} onChange={setOutcome} options={OUTCOMES.map(v=>[v,v])}/>
         </div>}
-        {action !== "clear" && <label className="block text-sm">Next follow-up date <Input type="date" value={due} onChange={e=>setDue(e.target.value)} required={action==="schedule" || outcome==="Follow-up Requested"}/></label>}
+        {action !== "clear" && action !== "stop" && !(action==="contact"&&outcome==="Not Interested") && <label className="block text-sm">Next follow-up date <Input type="date" value={due} onChange={e=>setDue(e.target.value)} required={action==="schedule" || outcome==="Follow-up Requested"}/></label>}
         <label className="block text-sm">Remarks <Textarea value={notes} onChange={e=>setNotes(e.target.value)} maxLength={2000} placeholder="Customer request, discussion or next step"/></label>
-        <p className="text-xs text-slate-500">Only a logged contact attempt increases the contact count. Scheduling alone does not. Leave the date empty after a contact to clear its reminder.</p>
+        {(action==="stop"||(action==="contact"&&outcome==="Not Interested"))&&<p className="bg-red-50 p-2 text-red-800 text-sm font-semibold">This contact will be inactive and excluded from future outreach and contact exports.</p>}<p className="text-xs text-slate-500">Only a logged contact attempt increases the contact count. Scheduling alone does not. Leave the date empty after a contact to clear its reminder.</p>
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={mutation.isPending} onClick={onClose}>Cancel</Button><Button type="submit" className={PRIMARY} disabled={mutation.isPending}>Save</Button></div>
       </form>
     </DialogContent>
   </Dialog>;
 }
 export default function CrmCustomers() {
-  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
+  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", crmState:"active", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -231,10 +232,13 @@ export default function CrmCustomers() {
   const [detailId, setDetailId] = useState(null);
   const [ticketId, setTicketId] = useState(null);
   const [followContact, setFollowContact] = useState(null);
+  const [confirmContact, setConfirmContact] = useState(null);
+  const qc = useQueryClient();
+  const contactAction = useMutation({mutationFn: async () => confirmContact.kind==="delete" ? api.delete("/crm/customers/"+confirmContact.contact.id) : api.post("/crm/customers/"+confirmContact.contact.id+"/stop-contact",{}), onSuccess:()=>{qc.invalidateQueries();setConfirmContact(null);setPage(1);toast.success("Contact updated");},onError:e=>toast.error(apiError(e))});
   const f = filters;
   const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ["crm-customers", filters, page],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, crm_state:f.crmState, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
     staleTime: 0, placeholderData: previous => previous, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
   const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
@@ -248,18 +252,19 @@ export default function CrmCustomers() {
   if (f.state && !stateOptions.some(x=>x[0]===f.state)) stateOptions.push([f.state,f.state]);
   if (f.district && !districtOptions.some(x=>x[0]===f.district)) districtOptions.push([f.district,f.district]);
   const set = (key,value) => {setFilters(old=>({...old,[key]:value,...(key==="state"?{district:""}:{})}));setPage(1);};
-  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",state:"",district:"",source:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
+  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",state:"",district:"",source:"",crmState:"active",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
   const counts = data?.counts || {};
   const canOrders = data?.permissions?.orders;
   const canCustomers = data?.permissions?.customers;
   const choice = (key,label,options) => <SelectFilter label={label} value={f[key]} onChange={v=>set(key,v)} options={options}/>;
   const cards = [["All Contacts","status","",(counts.Customer||0)+(counts.Lead||0)],["Customers","status","Customer",counts.Customer],["Leads","status","Lead",counts.Lead],["Due on date","followup","today",counts.today],["Overdue","followup","overdue",counts.overdue],["Upcoming","followup","upcoming",counts.upcoming],...(canOrders?[["Never ordered","order","never",counts.never],["Inactive / no order","order","inactive",counts.inactive]]:[])];
-  const activeQuick = f.status ? ["status",f.status] : f.followup ? ["followup",f.followup] : f.order ? ["order",f.order] : ["status",""];
+  const activeQuick = f.crmState!=="active" ? ["crmState",f.crmState] : f.status ? ["status",f.status] : f.followup ? ["followup",f.followup] : f.order ? ["order",f.order] : ["status",""];
   const selectCard = (key,value) => {
     if (!value) { reset(); return; }
-    setFilters(old=>({...old,status:"",followup:"",order:"",[key]:value}));
+    setFilters(old=>({...old,status:"",followup:"",order:"",crmState:"active",[key]:value}));
     setPage(1);
   };
+  cards.push(["Do Not Contact","crmState","inactive",counts.do_not_contact],["Deleted","crmState","deleted",counts.deleted]);
   const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Location","District","State","Grade","Email","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
@@ -273,6 +278,7 @@ export default function CrmCustomers() {
       <div className="flex justify-between items-center"><h2 className="font-bold text-sm">Filters {isFetching&&<span className="text-xs font-normal text-slate-500">· Updating…</span>}</h2><Button size="sm" variant="outline" onClick={reset}>Clear all filters</Button></div>
       <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         <label className="text-xs font-semibold text-slate-600 col-span-2">Search contact<div className="relative mt-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><Input className="pl-9 h-9" placeholder="Name, phone, district, state..." value={f.q} onChange={e=>set("q",e.target.value)} data-testid="crm-search"/></div></label>
+        {choice("crmState","Contact availability",[["active","Active contacts"],["inactive","Inactive — Do Not Contact"],["deleted","Deleted contacts"]])}
         {choice("status","CRM status",[["","All"],["Customer","Customer"],["Lead","Lead"]])}
         {choice("category","Category",[["","All"],...CATEGORIES.map(x=>[x,x])])}
         {choice("grade","Lead grade",[["","All"],...GRADES.map(x=>[x,x])])}
@@ -293,8 +299,8 @@ export default function CrmCustomers() {
     </div>
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
       <Table className="text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i===0?"sticky left-0 z-10 bg-slate-100":"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
-        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
-          <TableCell className="sticky left-0 z-10 bg-white"><ContactBadge status={c.contact_status}/></TableCell>
+        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.do_not_contact?"bg-red-100 text-red-900":c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
+          <TableCell className={"sticky left-0 z-10 "+(c.do_not_contact?"bg-red-100":"bg-white")}><ContactBadge status={c.contact_status}/>{c.do_not_contact&&<span className="ml-2 font-bold text-red-800">{c.crm_state==="deleted"?"Deleted":"DO NOT CONTACT"}</span>}</TableCell>
           <TableCell>{c.account_match_ambiguous?"Multiple matches":c.account_status_label||(c.contact_status==="Customer"?"Restricted":"—")}</TableCell>
           <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
           {["job","company_name","category","phone","alt_phone","location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
@@ -305,10 +311,12 @@ export default function CrmCustomers() {
           <TableCell className="font-bold">{c.last_order_days==null?"—":c.last_order_days+" days"}</TableCell><TableCell>{c.orders_visible?c.order_count:"—"}</TableCell><TableCell>{orderLabel(c.last_order_status)||"—"}</TableCell>
           <TableCell><Button variant="ghost" size="sm" onClick={()=>setDetailId(c.id)}>{c.contact_count||0}</Button></TableCell><TableCell>{dateLabel(c.last_contact_at)}</TableCell><TableCell>{c.last_contact_outcome||"—"}</TableCell><TableCell><FollowupBadge c={c}/></TableCell>
           <TableCell><div className="flex items-center gap-1">
-            <Button size="icon" variant="ghost" aria-label="Log contact or follow-up" title="Log contact or follow-up" onClick={()=>setFollowContact(c)}><CalendarClock className="w-4 h-4 text-red-700"/></Button>
+            {!c.do_not_contact&&<Button size="icon" variant="ghost" aria-label="Log contact or follow-up" title="Log contact or follow-up" onClick={()=>setFollowContact(c)}><CalendarClock className="w-4 h-4 text-red-700"/></Button>}
             {c.registered_customer_id&&<Link className="inline-flex items-center gap-1 font-semibold text-red-700 px-2" to={"/admin/customers/"+encodeURIComponent(c.registered_customer_id)+"/360"}>360<ExternalLink className="w-3 h-3"/></Link>}
-            <Button size="icon" variant="ghost" aria-label="View contact" onClick={()=>setDetailId(c.id)}><Eye className="w-4 h-4"/></Button><Button size="icon" variant="ghost" aria-label="Edit contact" onClick={()=>{setEditing(c);setDialog(true);}}><Pencil className="w-4 h-4"/></Button>
-            {c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{mobile(c.phone)&&<a href={"https://wa.me/91"+mobile(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp contact" className="p-2 text-emerald-700"><MessageCircle className="w-4 h-4"/></a>}
+            <Button size="icon" variant="ghost" aria-label="View contact" onClick={()=>setDetailId(c.id)}><Eye className="w-4 h-4"/></Button>{!c.do_not_contact&&<Button size="icon" variant="ghost" aria-label="Edit contact" onClick={()=>{setEditing(c);setDialog(true);}}><Pencil className="w-4 h-4"/></Button>}
+            {!c.do_not_contact&&c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{!c.do_not_contact&&mobile(c.phone)&&<a href={"https://wa.me/91"+mobile(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp contact" className="p-2 text-emerald-700"><MessageCircle className="w-4 h-4"/></a>}
+            {!c.do_not_contact&&<Button variant="ghost" size="icon" title="Not interested — no more follow-up" aria-label="Do not contact" onClick={()=>setConfirmContact({kind:"stop",contact:c})}><Ban className="w-4 h-4 text-red-700"/></Button>}
+            {c.crm_state!=="deleted"&&<Button variant="ghost" size="icon" title="Delete CRM contact" aria-label="Delete CRM contact" onClick={()=>setConfirmContact({kind:"delete",contact:c})}><Trash2 className="w-4 h-4 text-red-700"/></Button>}
           </div></TableCell>
         </TableRow>)}
       </TableBody></Table>
@@ -318,6 +326,7 @@ export default function CrmCustomers() {
     <ImportDialog open={importOpen} onOpenChange={setImportOpen}/>
     <CustomerProfile id={detailId} onClose={()=>setDetailId(null)} onEdit={c=>{setDetailId(null);setEditing(c);setDialog(true);}} onOpenTicket={setTicketId}/>
     <FollowupDialog contact={followContact} onClose={()=>setFollowContact(null)}/>
+    <Dialog open={!!confirmContact} onOpenChange={open=>{if(!open&&!contactAction.isPending)setConfirmContact(null);}}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>{confirmContact?.kind==="delete"?"Delete CRM contact?":"Mark as Do Not Contact?"}</DialogTitle></DialogHeader><p className="text-sm">{confirmContact?.contact?.contact_name} will be hidden from active contact lists, follow-ups and contact exports. Account and transaction history are retained.</p><div className="flex justify-end gap-2"><Button variant="outline" disabled={contactAction.isPending} onClick={()=>setConfirmContact(null)}>Cancel</Button><Button className={PRIMARY} disabled={contactAction.isPending} onClick={()=>contactAction.mutate()}>Confirm</Button></div></DialogContent></Dialog>
     <TicketDetailSheet id={ticketId} onClose={()=>setTicketId(null)}/>
   </div>;
 }
@@ -332,10 +341,10 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
             <SheetHeader><SheetTitle className="font-heading">{[c.prefix, c.contact_name].filter(Boolean).join(" ")}</SheetTitle></SheetHeader>
             <p className="text-sm text-slate-500">{[c.job, c.company_name, c.category].filter(Boolean).join(" · ")}</p><div className="flex gap-2 mt-2"><ContactBadge status={c.contact_status} /><GradeBadge grade={c.lead_grade} /></div><p className="text-sm mt-2">{c.phone}{c.alt_phone ? " / " + c.alt_phone : ""}</p>
             <div className="flex flex-wrap gap-2 mt-3">
-              <a href={`tel:${c.phone}`}><Button size="sm" variant="outline" className="h-8"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>
+              {c.do_not_contact?<span className="font-bold text-red-800">DO NOT CONTACT — no further follow-up</span>:<><a href={`tel:${c.phone}`}><Button size="sm" variant="outline" className="h-8"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>
               <a href={mobile(c.phone) ? `https://wa.me/91${mobile(c.phone)}` : undefined} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" className="h-8"><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button></a>
               <a href={`mailto:${c.email}`}><Button size="sm" variant="outline" className="h-8"><Mail className="w-3.5 h-3.5 mr-1" />Email</Button></a>
-              <Button size="sm" variant="outline" className="h-8" onClick={() => onEdit(c)}>Edit</Button>
+              <Button size="sm" variant="outline" className="h-8" onClick={() => onEdit(c)}>Edit</Button></>}
             </div>
             <div className="text-sm text-slate-500 mt-3 flex gap-2"><MapPin className="w-4 h-4 flex-shrink-0" />{[c.location, c.district, c.state, c.address].filter(Boolean).join(', ')}</div>{c.notes && <p className="text-sm mt-3 whitespace-pre-wrap">{c.notes}</p>}
 

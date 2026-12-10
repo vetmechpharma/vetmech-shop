@@ -11,7 +11,8 @@ from security import require_module, get_current_admin, resolved_status, custome
 from helpers import new_id, now_iso, log_audit, send_whatsapp
 from crm_contacts import (contact_payload, contact_phones, contact_view, registered_phones,
                           crm_today, crm_date, match_account, order_summary, followup_state, order_matches,
-                          location_matches, location_options, registered_contact, directory_contacts, REGISTERED_PREFIX)
+                          location_matches, location_options, registered_contact, directory_contacts, REGISTERED_PREFIX,
+                          crm_suppression, outreach_blocked)
 from routers.customer_360 import permitted
 from crm_enquiries import CONTACT_FORM_TAG
 
@@ -67,6 +68,8 @@ async def notify(ticket_id, message, ntype, target_user_id=None):
 
 async def send_ticket_whatsapp(ticket, template_key, status_label=""):
     """Send an editable WhatsApp message to the ticket's customer (respects channel toggle)."""
+    if outreach_blocked(ticket, await crm_suppression(db)):
+        return
     phone = ticket.get("customer_phone")
     if not phone:
         return
@@ -319,6 +322,8 @@ def _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of):
     c["contact_count"] = sum(1 for entry in history if entry.get("action") == "contact")
     c["last_contact_at"] = next((entry.get("at") for entry in reversed(history) if entry.get("action") == "contact"), None)
     c["followup_status"] = followup_state(raw, as_of)
+    c["crm_state"] = raw.get("crm_state") or "active"
+    c["do_not_contact"] = c["crm_state"] in {"inactive", "deleted"}
     c.pop("crm_followups", None)
     return c
 
@@ -355,7 +360,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    category: Optional[str] = None, lead_grade: Optional[str] = None,
                    contact_status: Optional[str] = None, account_status: Optional[str] = None,
                    state: Optional[str] = None, district: Optional[str] = None,
-                   enquiry_source: Optional[str] = None,
+                   enquiry_source: Optional[str] = None, crm_state: str = "active",
                    order_mode: Optional[str] = None, inactive_days: int = Query(30, ge=1, le=3650),
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
@@ -372,21 +377,30 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     page, limit = max(page, 1), max(1, min(limit, 200))
     accounts = await _crm_accounts()
     raw_rows = await _crm_directory(accounts, admin)
+    suppression = await crm_suppression(db)
     ids = {a["id"] for values in accounts.values() for a in values} if can_orders else set()
     summaries = await _crm_order_summaries(sorted(ids), today) if can_orders else {}
-    counts = {"Customer": 0, "Lead": 0, "never": 0, "inactive": 0, "today": 0, "overdue": 0, "upcoming": 0, "uncontacted": 0}
+    counts = {"Customer": 0, "Lead": 0, "never": 0, "inactive": 0, "today": 0, "overdue": 0, "upcoming": 0, "uncontacted": 0, "do_not_contact": 0, "deleted": 0}
     rows = []
     order_statuses = set()
     search = (q or "").strip().casefold()
     for raw in raw_rows:
         c = _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of)
-        # Dashboard totals are independent of table filters (day threshold and as-of still apply).
-        counts[c["contact_status"]] += 1
-        counts["never"] += int(order_matches(c, "never", inactive_days))
-        counts["inactive"] += int(order_matches(c, "inactive", inactive_days))
-        counts["uncontacted"] += int(c["contact_count"] == 0)
-        if c["followup_status"] != "none":
-            counts[c["followup_status"]] += 1
+        if outreach_blocked(c, suppression):
+            c["do_not_contact"] = True
+            c["crm_state"] = "deleted" if c["crm_state"] == "deleted" else "inactive"
+            c["followup_status"] = "none"
+            c["next_followup_date"] = None
+            counts["deleted" if c["crm_state"] == "deleted" else "do_not_contact"] += 1
+        else:
+            counts[c["contact_status"]] += 1
+            counts["never"] += int(order_matches(c, "never", inactive_days))
+            counts["inactive"] += int(order_matches(c, "inactive", inactive_days))
+            counts["uncontacted"] += int(c["contact_count"] == 0)
+            if c["followup_status"] != "none":
+                counts[c["followup_status"]] += 1
+        if c["crm_state"] != crm_state:
+            continue
         if c.get("last_order_status"):
             order_statuses.add(c["last_order_status"])
         if enquiry_source == "contact_form" and CONTACT_FORM_TAG not in (c.get("tags") or []):
@@ -440,7 +454,8 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
 @router.get("/crm/customers/locations")
 async def crm_locations(admin=Depends(require_tickets)):
     accounts = await _crm_accounts()
-    return location_options(await _crm_directory(accounts, admin))
+    suppression = await crm_suppression(db)
+    return location_options([row for row in await _crm_directory(accounts, admin) if not outreach_blocked(row, suppression)])
 
 
 @router.get("/crm/customers/{cid}")
@@ -471,16 +486,47 @@ async def get_crm(cid: str, admin=Depends(require_tickets)):
         account = next((a for values in accounts.values() for a in values if REGISTERED_PREFIX + str(a["id"]) == cid), None)
     summaries = await _crm_order_summaries([account["id"]], crm_today()) if account and can_orders else {}
     result = _crm_enrich(c, accounts, summaries, can_customer, can_orders, crm_today())
+    if outreach_blocked(c, await crm_suppression(db)):
+        result.update(do_not_contact=True, crm_state="deleted" if c.get("crm_state") == "deleted" else "inactive", followup_status="none", next_followup_date=None)
     result["crm_followups"] = list(reversed(c.get("crm_followups") or []))
     result["contact_enquiries"] = await db.enquiries.find({"crm_contact_id": cid}, {"_id": 0, "id": 1, "name": 1, "mobile": 1, "email": 1, "state": 1, "district": 1, "location": 1, "subject": 1, "message": 1, "created_at": 1}).sort("created_at", -1).to_list(100)
     result["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": cid})
     return result
 
 
+async def _crm_stop_contact(cid, admin, state, reason):
+    current = await _crm_get_contact(cid, admin, materialize=True)
+    if not current:
+        raise HTTPException(404, "Contact not found")
+    at = now_iso()
+    await db.crm_customers.update_one({"id": cid}, {"$set": {
+        "crm_state": state, "next_followup_date": None, "crm_inactive_at": at,
+        "crm_inactive_by": admin.get("name", ""), "crm_inactive_reason": reason,
+        "updated_at": at,
+    }})
+    suppression = await crm_suppression(db)
+    async for ticket in db.tickets.find({}, {"_id": 0, "id": 1, "customer_id": 1, "customer_phone": 1}):
+        if outreach_blocked(ticket, suppression):
+            await db.tickets.update_one({"id": ticket["id"]}, {"$set": {"due_date": None, "reminder": None}})
+    await log_audit(db, admin, state, "crm_customer", cid, {"reason": reason})
+
+
+@router.post("/crm/customers/{cid}/stop-contact")
+async def stop_crm_contact(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
+    reason = str(body.get("reason") or "Not Interested — No More Follow-up").strip()[:2000]
+    await _crm_stop_contact(cid, admin, "inactive", reason)
+    return {"inactive": True}
+
+
 @router.post("/crm/customers/{cid}/followups")
 async def crm_followup(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
+    current = await _crm_get_contact(cid, admin)
+    if not current:
+        raise HTTPException(404, "Contact not found")
+    if outreach_blocked(current, await crm_suppression(db)):
+        raise HTTPException(409, "Do not contact: follow-ups are disabled")
     action = body.get("action")
-    if action not in {"contact", "schedule", "clear"}:
+    if action not in {"contact", "schedule", "clear", "stop"}:
         raise HTTPException(400, "Choose contact, schedule or clear")
     method = str(body.get("method") or "").strip()
     outcome = str(body.get("outcome") or "").strip()
@@ -501,7 +547,7 @@ async def crm_followup(cid: str, body: dict = Body(...), admin=Depends(require_t
         raise HTTPException(400, "Follow-up date is required")
     if action == "contact" and outcome == "Follow-up Requested" and not due:
         raise HTTPException(400, "Enter the requested follow-up date")
-    if action == "clear":
+    if action in {"clear", "stop"} or (action == "contact" and outcome == "Not Interested"):
         due = None
     entry = {"id": new_id(), "action": action, "method": method if action == "contact" else "",
              "outcome": outcome if action == "contact" else "", "notes": notes,
@@ -513,6 +559,8 @@ async def crm_followup(cid: str, body: dict = Body(...), admin=Depends(require_t
     result = await db.crm_customers.update_one({"id": cid}, {"$push": {"crm_followups": entry}, "$set": changes})
     if not result.matched_count:
         raise HTTPException(404, "Contact not found")
+    if action == "stop" or (action == "contact" and outcome == "Not Interested"):
+        await _crm_stop_contact(cid, admin, "inactive", notes or "Not Interested — No More Follow-up")
     await log_audit(db, admin, "followup", "crm_customer", cid, {"action": action})
     return entry
 
@@ -568,6 +616,8 @@ async def update_crm(cid: str, body: dict = Body(...), admin=Depends(require_tic
     current = await _crm_get_contact(cid, admin, materialize=True)
     if not current:
         raise HTTPException(status_code=404, detail="Contact not found")
+    if outreach_blocked(current, await crm_suppression(db)):
+        raise HTTPException(409, "Inactive contacts cannot be edited")
     fields = _crm_payload(body, current)
     added = contact_phones({**current, **fields}) - contact_phones(current)
     if added and added & await _crm_existing_phones(cid):
@@ -579,7 +629,7 @@ async def update_crm(cid: str, body: dict = Body(...), admin=Depends(require_tic
 
 @router.delete("/crm/customers/{cid}")
 async def delete_crm(cid: str, admin=Depends(require_tickets)):
-    await db.crm_customers.delete_one({"id": cid})
+    await _crm_stop_contact(cid, admin, "deleted", "CRM contact deleted")
     return {"deleted": True}
 
 
@@ -715,6 +765,7 @@ async def get_ticket(tid: str, admin=Depends(require_tickets)):
     t = await db.tickets.find_one({"id": tid}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Ticket not found")
+    t["do_not_contact"] = outreach_blocked(t, await crm_suppression(db))
     return decorate(t)
 
 
@@ -723,6 +774,8 @@ async def create_ticket(body: dict = Body(...), admin=Depends(require_tickets)):
     cust = await _crm_get_contact(body.get("customer_id"), admin, materialize=True)
     if not cust:
         raise HTTPException(status_code=400, detail="Valid customer is required")
+    if outreach_blocked(cust, await crm_suppression(db)):
+        raise HTTPException(409, "Do not contact: new outreach tickets are disabled")
     assignee = await db.admin_users.find_one({"id": body.get("assignee_id")}, {"_id": 0}) if body.get("assignee_id") else None
     num = await next_ticket_number()
     doc = {
@@ -754,6 +807,8 @@ async def update_ticket(tid: str, body: dict = Body(...), admin=Depends(require_
     t = await db.tickets.find_one({"id": tid})
     if not t:
         raise HTTPException(status_code=404, detail="Not found")
+    if (body.get("due_date") or body.get("reminder")) and outreach_blocked(t, await crm_suppression(db)):
+        raise HTTPException(409, "Do not contact: reminders disabled")
     updates = {"updated_at": now_iso()}
     for k in ["title", "type", "description", "priority", "due_date", "reminder", "attachments"]:
         if k in body:
@@ -809,6 +864,8 @@ async def reply_whatsapp(tid: str, body: dict = Body(...), admin=Depends(require
     t = await db.tickets.find_one({"id": tid})
     if not t:
         raise HTTPException(status_code=404, detail="Not found")
+    if outreach_blocked(t, await crm_suppression(db)):
+        raise HTTPException(409, "Do not contact: WhatsApp reply disabled")
     phone = t.get("customer_phone")
     if not phone:
         raise HTTPException(status_code=400, detail="Customer has no phone number")

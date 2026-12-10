@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from db import db
 from security import require_module, ROLE_MODULES, resolved_status, customer_status_label
 from pending_items import list_pending_items
+from crm_contacts import crm_suppression, outreach_blocked
 from routers.ledger import statement
 
 router = APIRouter(prefix="/api/admin/customers", tags=["customer-360"])
@@ -68,6 +69,7 @@ async def customer_360(cid: str, section: Literal["timeline", "orders", "pending
     if not permissions[section]:
         raise HTTPException(403, "You do not have permission for this history section")
     profile = {key: customer[key] for key in PROFILE_FIELDS if key in customer}
+    profile["do_not_contact"] = outreach_blocked(customer, await crm_suppression(db))
     profile["status"] = resolved_status(customer)
     profile["status_label"] = customer_status_label(profile["status"])
     profile["addresses"] = [{key: address[key] for key in ADDRESS_FIELDS if key in address}

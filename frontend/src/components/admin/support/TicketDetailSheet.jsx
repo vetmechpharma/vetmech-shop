@@ -63,10 +63,10 @@ export default function TicketDetailSheet({ id, onClose, onChanged }) {
             {/* Customer + quick actions */}
             <div className="bg-vm-bg rounded-lg p-3 mt-4 text-sm">
               <p className="font-medium text-vm-ink">{t.company_name}</p>
-              <p className="text-slate-500">{t.customer_name} · {t.customer_phone}</p>
+              <p className="text-slate-500">{t.customer_name} · {t.customer_phone}</p>{t.do_not_contact&&<p className="font-bold text-red-800">DO NOT CONTACT</p>}
               <div className="flex flex-wrap gap-2 mt-3">
-                <a href={`tel:${t.customer_phone}`}><Button size="sm" variant="outline" className="h-8" data-testid="qa-call"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>
-                <a href={`https://wa.me/91${t.customer_phone}`} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" className="h-8" data-testid="qa-whatsapp"><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button></a>
+                {!t.do_not_contact&&<a href={`tel:${t.customer_phone}`}><Button size="sm" variant="outline" className="h-8" data-testid="qa-call"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>}
+                {!t.do_not_contact&&<a href={`https://wa.me/91${t.customer_phone}`} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" className="h-8" data-testid="qa-whatsapp"><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button></a>}
                 <a href={`mailto:${t.customer_email}`}><Button size="sm" variant="outline" className="h-8"><Mail className="w-3.5 h-3.5 mr-1" />Email</Button></a>
               </div>
             </div>
@@ -95,7 +95,7 @@ export default function TicketDetailSheet({ id, onClose, onChanged }) {
               <p className="text-xs text-slate-500 mt-0.5">Sends directly to {t.customer_phone || "—"} through the WhatsApp API and logs it below.</p>
               <div className="flex gap-2 mt-2">
                 <Textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={2} placeholder="Type your reply to the customer…" data-testid="ticket-reply-message" />
-                <Button className="bg-vm-green hover:bg-vm-greenhover self-end" onClick={() => replyWa.mutate()} disabled={!reply || !t.customer_phone || replyWa.isPending} data-testid="ticket-reply-send">{replyWa.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}</Button>
+                <Button className="bg-vm-green hover:bg-vm-greenhover self-end" onClick={() => replyWa.mutate()} disabled={t.do_not_contact || !reply || !t.customer_phone || replyWa.isPending} data-testid="ticket-reply-send">{replyWa.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}</Button>
               </div>
             </div>
 
