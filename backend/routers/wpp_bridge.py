@@ -15,8 +15,11 @@ COL = "crm_whatsapp_messages"
 def now():
     return datetime.now(timezone.utc)
 
+def requested():
+    return os.getenv("WPP_CRM_ENABLED", "").lower() == "true"
+
 def enabled():
-    return os.getenv("WPP_CRM_ENABLED", "").lower() == "true" and len(os.getenv("WPP_CRM_BRIDGE_KEY", "")) >= 32
+    return requested() and len(os.getenv("WPP_CRM_BRIDGE_KEY", "")) >= 32
 
 def authenticate(request: Request):
     key = os.getenv("WPP_CRM_BRIDGE_KEY", "")
@@ -44,7 +47,7 @@ async def status(admin=Depends(require_module("tickets"))):
         online = 0 <= age < 35
     except (KeyError, ValueError, TypeError):
         online = False
-    return {"enabled": enabled(), "online": enabled() and online,
+    return {"enabled": requested(), "configured": enabled(), "online": enabled() and online,
             "connected": enabled() and online and state.get("connected") is True,
             "session": session_name() if enabled() else None}
 
