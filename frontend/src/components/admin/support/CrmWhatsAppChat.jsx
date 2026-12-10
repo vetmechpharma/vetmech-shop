@@ -9,11 +9,13 @@ const dateTime = value => value ? new Date(value).toLocaleString("en-IN", {timeZ
 const nameOf = c => [c.prefix,c.contact_name].filter(Boolean).join(" ") || "Contact";
 
 export function CrmWhatsAppUnread({onOpen}) {
+  const bridge=useQuery({queryKey:["wpp-windows-status"],queryFn:async()=>(await api.get("/crm/whatsapp/windows-status")).data,refetchInterval:5000,retry:false});
   const query=useQuery({queryKey:["crm-whatsapp-unread"],queryFn:async()=>(await api.get("/crm/whatsapp/unread")).data,refetchInterval:5000,staleTime:0});
   return <section className="border rounded-lg bg-white p-3 space-y-2">
     <div className="flex items-center gap-2"><MessageCircle className="w-5 h-5 text-emerald-700"/><h2 className="font-bold text-sm">New WhatsApp messages</h2>
       <span className="text-xs rounded-full bg-emerald-100 text-emerald-800 px-2 py-1 font-bold">{query.data?.total??"—"}</span>
       <Button variant="ghost" size="icon" className="ml-auto h-7 w-7" onClick={()=>query.refetch()} aria-label="Refresh WhatsApp messages"><RefreshCw className="w-4 h-4"/></Button></div>
+    {bridge.data?.enabled&&<p className="text-xs font-semibold text-slate-700">Windows WhatsApp: {bridge.data.connected?"Connected":bridge.data.online?"WhatsApp not linked":"Connector offline — messages will queue"}</p>}
     {query.isError?<p className="text-xs text-red-700">Unable to fetch messages: {apiError(query.error)}</p>:query.isLoading?<p className="text-xs text-slate-500">Loading messages…</p>:!query.data?.items?.length?<p className="text-xs text-slate-500">No unread messages from CRM contacts.</p>:
       <div className="flex gap-2 overflow-x-auto pb-1">{query.data.items.map(c=><button key={c.id} type="button" onClick={()=>onOpen(c)} className="text-left shrink-0 w-64 p-2 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
         <div className="flex items-center justify-between gap-2"><strong className="text-sm truncate">{nameOf(c)}</strong><span className="rounded-full px-2 bg-emerald-700 text-white text-xs">{c.unread}</span></div>
@@ -44,7 +46,7 @@ export default function CrmWhatsAppChat({contact,onClose}) {
     api.post(base+"/read",{ids}).then(()=>{qc.invalidateQueries({queryKey:["crm-whatsapp-unread"]});qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});}).catch(()=>{}).finally(()=>{reading.current=false;});
   },[query.data,base,qc,contact.id]);
   const send=useMutation({mutationFn:async()=> (await api.post(base,{text:text.trim(),phone})).data,
-    onSuccess:m=>{if(m.status==="sent"){setText("");}else{toast.error(m.status==="simulated"?"WhatsApp gateway is not configured; message not sent":"Message not sent. Check gateway connection.");}qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});},onError:e=>toast.error(apiError(e))});
+    onSuccess:m=>{if(m.status==="sent"||m.status==="queued"){setText("");if(m.status==="queued")toast.success("Message queued");}else{toast.error(m.status==="simulated"?"WhatsApp gateway is not configured; message not sent":"Message not sent. Check gateway connection.");}qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});},onError:e=>toast.error(apiError(e))});
   return <section role="region" aria-label={"WhatsApp chat with "+nameOf(contact)} className="fixed bottom-3 right-3 z-40 flex flex-col bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden w-[min(420px,calc(100vw-24px))] h-[min(520px,62vh)]">
     <header className="bg-emerald-800 text-white flex items-center gap-2 p-3 shrink-0">
       <MessageCircle className="w-5 h-5 shrink-0"/><div className="min-w-0 flex-1"><h3 className="font-bold truncate">{nameOf(contact)}</h3><p className="text-xs text-emerald-100 truncate">{phone||contact.phone}</p></div>
@@ -59,7 +61,7 @@ export default function CrmWhatsAppChat({contact,onClose}) {
         <div className={"max-w-[88%] rounded-lg px-3 py-2 shadow-sm "+(m.direction==="outgoing"?"bg-[#d9fdd3]":"bg-white")}>
           {m.text&&<p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>}
           {m.media_pending&&<p className="text-xs flex gap-1 items-center text-slate-600"><Paperclip size={13}/> Attachment received — download not configured</p>}
-          <p className="text-[10px] mt-1 text-slate-500 text-right">{dateTime(m.created_at)} {m.direction==="outgoing"&&<span className={m.status==="sent"?"text-emerald-800":"text-red-700"}>· {m.status==="sent"?"Sent to gateway":m.status==="simulated"?"Not sent (simulation)":m.status}</span>}</p>
+          <p className="text-[10px] mt-1 text-slate-500 text-right">{dateTime(m.created_at)} {m.direction==="outgoing"&&<span className={m.status==="sent"?"text-emerald-800":m.status==="queued"||m.status==="sending"?"text-amber-700":"text-red-700"}>· {m.status==="sent"?"Sent to gateway":m.status==="simulated"?"Not sent (simulation)":m.status==="queued"?"Queued":m.status==="uncertain"?"Delivery uncertain — check WhatsApp before resending":m.status}</span>}</p>
         </div>
       </div>)}</>}
     </div>
