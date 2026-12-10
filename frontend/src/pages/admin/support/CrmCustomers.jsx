@@ -1,3 +1,4 @@
+import "./crm-contacts.css";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -278,7 +279,7 @@ export default function CrmCustomers() {
     setPage(1);
   };
   cards.push(["Do Not Contact","crmState","inactive",counts.do_not_contact],["Deleted","crmState","deleted",counts.deleted]);
-  const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Email ID","Location","District","State","Grade","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
+  const headings = ["Status","Prefix","Name","Account Status","Job","Organisation","Category","Phone","Additional Phone","Email ID","Location","District","State","Grade","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
       <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
@@ -308,14 +309,15 @@ export default function CrmCustomers() {
         <label className="text-xs font-semibold text-slate-600">Min. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.min} onChange={e=>set("min",e.target.value)} placeholder="Any"/></label>
         <label className="text-xs font-semibold text-slate-600">Max. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.max} onChange={e=>set("max",e.target.value)} placeholder="Any"/></label>
       </div>
-      <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Scroll horizontally to see all columns.</p>
+      <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Status, Prefix and Name stay fixed while you scroll horizontally.</p>
     </div>
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
-      <Table className="text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i===0?"sticky left-0 z-10 bg-slate-100":"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
-        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.do_not_contact?"bg-red-100 text-red-900":c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
-          <TableCell className={"sticky left-0 z-10 "+(c.do_not_contact?"bg-red-100":"bg-white")}><ContactBadge status={c.contact_status}/>{c.do_not_contact&&<span className="ml-2 font-bold text-red-800">{c.crm_state==="deleted"?"Deleted":"DO NOT CONTACT"}</span>}</TableCell>
+      <Table className="crm-directory-table text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i<3?"crm-pinned crm-pinned-"+i:"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
+        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.do_not_contact?"crm-row-blocked bg-red-100 text-red-900":c.followup_status==="today"?"crm-row-today bg-red-50":c.followup_status==="overdue"?"crm-row-overdue bg-amber-50":""}>
+          <TableCell className="crm-pinned crm-pinned-0"><ContactBadge status={c.contact_status}/>{c.do_not_contact&&<span className="block mt-1 text-[10px] leading-tight whitespace-normal font-bold text-red-800">{c.crm_state==="deleted"?"Deleted":"DO NOT CONTACT"}</span>}</TableCell>
+          <TableCell className="crm-pinned crm-pinned-1"><span className="crm-pinned-text" title={c.prefix||""}>{c.prefix||"—"}</span></TableCell>
+          <TableCell className="crm-pinned crm-pinned-2 font-bold"><span className="crm-pinned-text" title={c.contact_name||""}>{c.contact_name||"—"}</span></TableCell>
           <TableCell>{c.account_match_ambiguous?"Multiple matches":c.account_status_label||(c.contact_status==="Customer"?"Restricted":"—")}</TableCell>
-          <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
           {["job","company_name","category","phone","alt_phone"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
           <TableCell className="whitespace-nowrap" title={c.email||""}>{String(c.email||"").trim()||<span className="text-slate-400">Not available</span>}</TableCell>
           {["location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
