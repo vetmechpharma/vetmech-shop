@@ -1,4 +1,6 @@
 import re
+import hashlib
+import hmac
 import logging
 from datetime import date, datetime, timezone, timedelta
 from collections import Counter, defaultdict
@@ -9,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from db import db, paginate
 from security import require_module, get_current_admin, resolved_status, customer_status_label
 from helpers import new_id, now_iso, log_audit, send_whatsapp
-from crm_contacts import (contact_payload, contact_phones, contact_view, registered_phones,
+from crm_contacts import (phone_key, contact_payload, contact_phones, contact_view, registered_phones,
                           crm_today, crm_date, match_account, order_summary, followup_state, order_matches,
                           location_matches, location_options, registered_contact, directory_contacts, REGISTERED_PREFIX,
                           crm_suppression, outreach_blocked)
@@ -137,117 +139,86 @@ async def webhook_debug(admin=Depends(require_tickets)):
 
 @router.post("/whatsapp/webhook")
 async def whatsapp_webhook(request: Request, token: Optional[str] = None):
-    """Public webhook for wa.animitra.in incoming messages -> CRM/ticket inbox."""
+    """Receive only known, active CRM contacts. Never store unknown sender payloads."""
     settings = await db.settings.find_one({"id": "whatsapp"}, {"_id": 0}) or {}
-    secret = (settings.get("webhook_token") or "").strip()
-    if secret and token != secret:
-        raise HTTPException(status_code=401, detail="Invalid webhook token")
-    raw = {}
+    secret = str(settings.get("webhook_token") or "").strip()
+    if not secret or not hmac.compare_digest(secret, token or ""):
+        raise HTTPException(401, "Configure a matching webhook secret")
     try:
         raw = await request.json()
     except Exception:
-        try:
-            raw = dict(await request.form())
-        except Exception:
-            raw = {}
+        raise HTTPException(400, "Expected JSON")
     if not isinstance(raw, dict):
-        raw = {}
-    try:
-        await db.webhook_debug.insert_one({"id": new_id(), "at": now_iso(), "payload": raw})
-    except Exception:
-        pass
-    logger_wh.info(f"[WA WEBHOOK] {raw}")
+        raise HTTPException(400, "Expected an object")
     layers = [raw]
-    for key in ("data", "message", "payload", "messages"):
-        v = raw.get(key)
-        if isinstance(v, dict):
-            layers.append(v)
-        elif isinstance(v, list) and v and isinstance(v[0], dict):
-            layers.append(v[0])
-
+    for layer in list(layers):
+        for field in ("data", "payload", "messages", "message"):
+            value = layer.get(field)
+            if isinstance(value, dict):
+                layers.append(value)
+            elif isinstance(value, list) and value and isinstance(value[0], dict):
+                layers.append(value[0])
+    # Accommodate common nested message/key envelopes from the existing gateway.
+    for layer in list(layers):
+        for field in ("key", "message", "data"):
+            if isinstance(layer.get(field), dict):
+                layers.append(layer[field])
     def pick(*keys):
-        for lay in layers:
-            for k in keys:
-                val = lay.get(k)
-                if val not in (None, ""):
-                    return val
+        for key in keys:
+            for layer in layers:
+                value = layer.get(key)
+                if value not in (None, ""):
+                    return value
         return None
-
     if pick("fromMe", "from_me") in (True, "true", 1, "1"):
         return {"ok": True, "skipped": "outgoing"}
     direction = pick("direction")
     if direction and direction not in ("incoming", "inbound", "received"):
-        return {"ok": True, "skipped": f"direction:{direction}"}
-    jid = pick("remote_jid", "remoteJid", "from", "sender", "chatId", "chat_id", "jid", "author") or ""
-    if str(jid).endswith("@g.us"):
-        return {"ok": True, "skipped": "group"}
-    phone = re.sub(r"\D", "", str(jid).split("@")[0].split(":")[0])
-    last10 = phone[-10:] if len(phone) >= 10 else phone
-    if not last10:
-        return {"ok": True, "skipped": "no-phone", "raw_keys": list(raw.keys())}
-    text_val = pick("text", "body", "caption", "conversation", "content")
-    if isinstance(text_val, dict):
-        text_val = text_val.get("text") or text_val.get("conversation") or ""
-    text = str(text_val or "").strip()
-    push_name = pick("push_name", "pushName", "notifyName", "senderName", "name") or "WhatsApp User"
-    mid = pick("message_id", "messageId", "id")
-    msg_id = mid if isinstance(mid, str) else None
-    await db.notification_logs.insert_one({
-        "id": new_id(), "channel": "whatsapp", "direction": "incoming",
-        "to": phone, "from": phone, "kind": "inbound_message", "message": text or "(media)",
-        "message_id": msg_id, "push_name": push_name, "simulated": False,
-        "status": "received", "created_at": now_iso(),
-    })
-    cust = None
-    if last10:
-        cust = await db.crm_customers.find_one(
-            {"$or": [{"phone": {"$regex": last10}}, {"alt_phone": {"$regex": last10}}]}, {"_id": 0})
-    if not cust:
-        cust = {"id": new_id(), "contact_name": push_name, "company_name": "", "address": "",
-                "email": "", "phone": phone, "alt_phone": "", "customer_type": "Other",
-                "notes": "Auto-created from incoming WhatsApp", "source": "whatsapp", "auto_created": True,
-                "created_at": now_iso()}
-        await db.crm_customers.insert_one(dict(cust))
-        cust.pop("_id", None)
-    system = {"id": None, "name": "WhatsApp Bot"}
-    snippet = (text[:60] + "…") if len(text) > 60 else (text or "(media message)")
-    # Dedup: thread into the customer's most recent WhatsApp ticket updated within 7 days (reopen if closed)
-    recent = await db.tickets.find_one(
-        {"customer_id": cust["id"], "type": "WhatsApp"}, {"_id": 0}, sort=[("updated_at", -1)])
-    within_window = False
-    if recent:
-        try:
-            last = datetime.fromisoformat((recent.get("updated_at") or "").replace("Z", "+00:00"))
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=timezone.utc)
-            within_window = (datetime.now(timezone.utc) - last) <= timedelta(days=7)
-        except Exception:
-            within_window = False
-    if recent and within_window:
-        reopened = recent.get("status") == "closed"
-        await add_activity(recent, "customer_reply", system, text or "(media message)")
-        await db.tickets.update_one({"id": recent["id"]}, {"$set": {
-            "activity": recent["activity"], "updated_at": now_iso(),
-            "status": "open" if reopened else recent.get("status", "open")}})
-        await notify(recent["id"], f"New WhatsApp reply on {recent['ticket_number']} from {push_name}", "customer_reply", recent.get("assignee_id"))
-        return {"ok": True, "ticket": recent["ticket_number"], "threaded": True, "reopened": reopened}
-    num = await next_ticket_number()
-    doc = {
-        "id": new_id(), "ticket_number": num, "customer_id": cust["id"],
-        "customer_name": cust.get("contact_name", push_name), "company_name": cust.get("company_name", ""),
-        "customer_phone": cust.get("phone", phone), "customer_email": cust.get("email", ""),
-        "title": f"WhatsApp: {snippet}", "type": "WhatsApp", "description": text or "(media message)",
-        "priority": "Normal", "status": "open", "assignee_id": None, "assignee_name": "Unassigned",
-        "created_by": None, "created_by_name": "WhatsApp Bot", "due_date": None, "reminder": None,
-        "attachments": [], "activity": [], "channel": "whatsapp",
-        "created_at": now_iso(), "updated_at": now_iso(), "closed_date": None,
-    }
-    await add_activity(doc, "created", system, "Ticket auto-created from incoming WhatsApp")
-    await db.tickets.insert_one(dict(doc))
-    await notify(doc["id"], f"New WhatsApp message ticket {num} from {push_name}", "new_whatsapp")
-    await send_ticket_whatsapp(doc, "ticket_created")
-    return {"ok": True, "ticket": num, "threaded": False}
-
+        return {"ok": True, "skipped": "direction"}
+    jid = pick("remote_jid", "remoteJid", "from", "sender", "chatId", "chat_id", "jid", "author")
+    if not isinstance(jid, str):
+        return {"ok": True, "skipped": "unknown"}
+    if "@" in jid and jid.rsplit("@", 1)[1] not in {"s.whatsapp.net", "c.us"}:
+        return {"ok": True, "skipped": "non-contact"}
+    number = phone_key(jid.split("@")[0].split(":")[0])
+    if not number:
+        return {"ok": True, "skipped": "unknown"}
+    accounts = await _crm_accounts()
+    stored = await db.crm_customers.find({}, {"_id": 0}).to_list(None)
+    matches = [row for row in directory_contacts(stored, accounts, True) if number in contact_phones(row)]
+    # Do not disclose one person's message to another contact when the phone is ambiguous.
+    if len(matches) != 1 or outreach_blocked(matches[0], await crm_suppression(db)):
+        return {"ok": True, "skipped": "unknown-or-inactive"}
+    contact = matches[0]
+    value = pick("text", "body", "caption", "conversation", "content")
+    if isinstance(value, dict):
+        value = value.get("text") or value.get("conversation")
+    if not isinstance(value, str):
+        for layer in layers:
+            extended = layer.get("extendedTextMessage")
+            if isinstance(extended, dict) and isinstance(extended.get("text"), str):
+                value = extended["text"]
+                break
+    text = value.strip()[:16000] if isinstance(value, str) else ""
+    media = any(any(k in layer for k in ("imageMessage", "videoMessage", "documentMessage",
+                                        "audioMessage", "stickerMessage", "media", "attachment"))
+                for layer in layers)
+    if not text and not media:
+        return {"ok": True, "skipped": "unsupported-event"}
+    provider_id = pick("message_id", "messageId")
+    if not isinstance(provider_id, str):
+        provider_id = next((layer["id"] for layer in reversed(layers) if isinstance(layer.get("id"), str)), "")
+    session = str(settings.get("session_id") or "")
+    mid = hashlib.sha256((session + ":" + number + ":" + provider_id).encode()).hexdigest() if provider_id else new_id()
+    message = {"_id": mid, "id": mid, "contact_id": contact["id"], "phone": number,
+               "direction": "incoming", "text": text, "media_pending": media,
+               "provider_id": provider_id[:500], "status": "received",
+               "unread": True, "created_at": now_iso()}
+    try:
+        await db.crm_whatsapp_messages.insert_one(message)
+    except DuplicateKeyError:
+        return {"ok": True, "duplicate": True}
+    return {"ok": True, "received": True}
 
 
 @router.get("/tickets/staff")
@@ -357,6 +328,84 @@ async def _crm_get_contact(cid, admin, materialize=False):
     except DuplicateKeyError:
         pass
     return await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+
+
+# =============== CRM WhatsApp conversations ===============
+async def _crm_chat_contact(cid, admin):
+    contact = await _crm_get_contact(cid, admin)
+    if not contact:
+        raise HTTPException(404, "Contact not found")
+    if outreach_blocked(contact, await crm_suppression(db)):
+        raise HTTPException(409, "Do Not Contact — chat is disabled")
+    return contact
+
+
+@router.get("/crm/whatsapp/unread")
+async def crm_whatsapp_unread(admin=Depends(require_tickets)):
+    accounts = await _crm_accounts()
+    suppression = await crm_suppression(db)
+    contacts = {row["id"]: row for row in await _crm_directory(accounts, admin)
+                if not outreach_blocked(row, suppression)}
+    rows = {}
+    async for message in db.crm_whatsapp_messages.find(
+        {"direction": "incoming", "unread": True}, {"_id": 0, "contact_id": 1, "text": 1, "created_at": 1, "media_pending": 1}
+    ).sort("created_at", -1):
+        contact = contacts.get(message["contact_id"])
+        if not contact:
+            continue
+        cid = contact["id"]
+        if cid not in rows:
+            rows[cid] = {"id": cid, "contact_name": contact.get("contact_name", ""),
+                         "prefix": contact.get("prefix", ""), "phone": contact.get("phone", ""),
+                         "alt_phone": contact.get("alt_phone", ""), "unread": 0,
+                         "last_message": (message.get("text") or "Attachment")[:160],
+                         "last_at": message["created_at"]}
+        rows[cid]["unread"] += 1
+    return {"items": list(rows.values()), "total": sum(row["unread"] for row in rows.values())}
+
+
+@router.get("/crm/customers/{cid}/whatsapp")
+async def crm_whatsapp_history(cid: str, limit: int = Query(100, ge=1, le=500), admin=Depends(require_tickets)):
+    contact = await _crm_chat_contact(cid, admin)
+    items = await db.crm_whatsapp_messages.find({"contact_id": cid}, {"_id": 0}).sort(
+        [("created_at", -1), ("id", -1)]).limit(limit).to_list(limit)
+    total = await db.crm_whatsapp_messages.count_documents({"contact_id": cid})
+    return {"items": list(reversed(items)), "total": total, "phones": sorted(contact_phones(contact)),
+            "name": contact.get("contact_name", ""), "primary": phone_key(contact.get("phone"))}
+
+
+@router.post("/crm/customers/{cid}/whatsapp/read")
+async def crm_whatsapp_read(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
+    await _crm_chat_contact(cid, admin)
+    ids = body.get("ids")
+    if not isinstance(ids, list) or len(ids) > 500 or any(not isinstance(i, str) or len(i) > 100 for i in ids):
+        raise HTTPException(400, "Invalid message IDs")
+    result = await db.crm_whatsapp_messages.update_many(
+        {"contact_id": cid, "id": {"$in": ids}, "direction": "incoming", "unread": True},
+        {"$set": {"unread": False, "read_at": now_iso(), "read_by": admin.get("id")}})
+    return {"read": result.modified_count}
+
+
+@router.post("/crm/customers/{cid}/whatsapp")
+async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
+    contact = await _crm_chat_contact(cid, admin)
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+        raise HTTPException(400, "Enter a message of 1–4000 characters")
+    number = phone_key(body.get("phone") or contact.get("phone"))
+    if not number or number not in contact_phones(contact):
+        raise HTTPException(400, "Select an existing contact mobile number")
+    if len([row for row in await _crm_directory(await _crm_accounts(), admin)
+            if number in contact_phones(row)]) != 1:
+        raise HTTPException(409, "Mobile number is shared by multiple contacts")
+    # The existing gateway text sender logs its result; do not label simulated messages as sent.
+    result = await send_whatsapp(db, number, text.strip(), kind="crm_chat")
+    message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
+               "text": text.strip(), "status": result.get("status", "failed"), "unread": False,
+               "provider_id": result.get("message_id") or "", "actor": admin.get("name", ""),
+               "created_at": now_iso()}
+    await db.crm_whatsapp_messages.insert_one(dict(message))
+    return message
 
 
 @router.get("/crm/customers")

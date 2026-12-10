@@ -1,4 +1,5 @@
 import "./crm-contacts.css";
+import CrmWhatsAppChat, { CrmWhatsAppUnread } from "@/components/admin/support/CrmWhatsAppChat";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -244,6 +245,7 @@ export default function CrmCustomers() {
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [detailId, setDetailId] = useState(null);
+  const [chatContact, setChatContact] = useState(null);
   const [ticketId, setTicketId] = useState(null);
   const [followContact, setFollowContact] = useState(null);
   const [confirmContact, setConfirmContact] = useState(null);
@@ -285,6 +287,7 @@ export default function CrmCustomers() {
       <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
       <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
     </div>
+    <CrmWhatsAppUnread onOpen={setChatContact}/>
     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
       {cards.map(([label,key,value,count])=><button type="button" key={label} onClick={()=>selectCard(key,value)} className={"text-left border rounded-lg p-3 bg-white "+(activeQuick[0]===key&&activeQuick[1]===value?"border-red-600 ring-1 ring-red-600":"border-slate-200")}><span className="text-xs font-semibold text-slate-600">{label}</span><span className="block text-2xl font-bold mt-1 text-slate-900">{isLoading||isError||!data?"—":count??0}</span></button>)}
     </div>
@@ -331,7 +334,7 @@ export default function CrmCustomers() {
             {!c.do_not_contact&&<Button size="icon" variant="ghost" aria-label="Log contact or follow-up" title="Log contact or follow-up" onClick={()=>setFollowContact(c)}><CalendarClock className="w-4 h-4 text-red-700"/></Button>}
             {c.registered_customer_id&&<Link className="inline-flex items-center gap-1 font-semibold text-red-700 px-2" to={"/admin/customers/"+encodeURIComponent(c.registered_customer_id)+"/360"}>360<ExternalLink className="w-3 h-3"/></Link>}
             <Button size="icon" variant="ghost" aria-label="View contact" onClick={()=>setDetailId(c.id)}><Eye className="w-4 h-4"/></Button>{!c.do_not_contact&&<Button size="icon" variant="ghost" aria-label="Edit contact" onClick={()=>{setEditing(c);setDialog(true);}}><Pencil className="w-4 h-4"/></Button>}
-            {!c.do_not_contact&&c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{!c.do_not_contact&&mobile(c.phone)&&<a href={"https://wa.me/91"+mobile(c.phone)} target="_blank" rel="noreferrer" aria-label="WhatsApp contact" className="p-2 text-emerald-700"><MessageCircle className="w-4 h-4"/></a>}
+            {!c.do_not_contact&&c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{!c.do_not_contact&&(mobile(c.phone)||mobile(c.alt_phone))&&<Button size="icon" variant="ghost" aria-label="WhatsApp chat" title="Open WhatsApp chat" className="text-emerald-700" onClick={()=>setChatContact(c)}><MessageCircle className="w-4 h-4"/></Button>}
             {!c.do_not_contact&&<Button variant="ghost" size="icon" title="Not interested — no more follow-up" aria-label="Do not contact" onClick={()=>setConfirmContact({kind:"stop",contact:c})}><Ban className="w-4 h-4 text-red-700"/></Button>}
             {c.crm_state!=="deleted"&&<Button variant="ghost" size="icon" title="Delete CRM contact" aria-label="Delete CRM contact" onClick={()=>setConfirmContact({kind:"delete",contact:c})}><Trash2 className="w-4 h-4 text-red-700"/></Button>}
           </div></TableCell>
@@ -341,14 +344,15 @@ export default function CrmCustomers() {
     <div className="flex justify-between items-center flex-wrap text-sm text-slate-600"><span>{data?.total||0} contacts · Page {data?.page||page} of {Math.max(1,data?.pages||1)}</span><div className="flex gap-2"><Button variant="outline" disabled={page<=1||isLoading} onClick={()=>setPage(p=>p-1)}>Previous</Button><Button variant="outline" disabled={page>=(data?.pages||1)||isLoading} onClick={()=>setPage(p=>p+1)}>Next</Button></div></div>
     <CustomerDialog open={dialog} onOpenChange={setDialog} editing={editing}/>
     <ImportDialog open={importOpen} onOpenChange={setImportOpen}/>
-    <CustomerProfile id={detailId} onClose={()=>setDetailId(null)} onEdit={c=>{setDetailId(null);setEditing(c);setDialog(true);}} onOpenTicket={setTicketId}/>
+    <CustomerProfile id={detailId} onClose={()=>setDetailId(null)} onEdit={c=>{setDetailId(null);setEditing(c);setDialog(true);}} onOpenTicket={setTicketId} onChat={c=>{setDetailId(null);setChatContact(c);}}/>
+    {chatContact&&<CrmWhatsAppChat key={chatContact.id} contact={chatContact} onClose={()=>setChatContact(null)}/>}
     <FollowupDialog contact={followContact} onClose={()=>setFollowContact(null)}/>
     <Dialog open={!!confirmContact} onOpenChange={open=>{if(!open&&!contactAction.isPending)setConfirmContact(null);}}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>{confirmContact?.kind==="delete"?"Delete CRM contact?":"Mark as Do Not Contact?"}</DialogTitle></DialogHeader><p className="text-sm">{confirmContact?.contact?.contact_name} will be hidden from active contact lists, follow-ups and contact exports. Account and transaction history are retained.</p><div className="flex justify-end gap-2"><Button variant="outline" disabled={contactAction.isPending} onClick={()=>setConfirmContact(null)}>Cancel</Button><Button className={PRIMARY} disabled={contactAction.isPending} onClick={()=>contactAction.mutate()}>Confirm</Button></div></DialogContent></Dialog>
     <TicketDetailSheet id={ticketId} onClose={()=>setTicketId(null)}/>
   </div>;
 }
 
-function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
+function CustomerProfile({ id, onClose, onEdit, onOpenTicket, onChat }) {
   const { data: c } = useQuery({ queryKey: ["crm-customer", id], queryFn: async () => (await api.get(`/crm/customers/${id}`)).data, enabled: !!id });
   return (
     <Sheet open={!!id} onOpenChange={(v) => !v && onClose()}>
@@ -360,7 +364,7 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
             <p className="text-sm mt-1 break-all"><span className="font-medium">Email ID: </span>{String(c.email||"").trim()||"Not available"}</p>
             <div className="flex flex-wrap gap-2 mt-3">
               {c.do_not_contact?<span className="font-bold text-red-800">DO NOT CONTACT — no further follow-up</span>:<><a href={`tel:${c.phone}`}><Button size="sm" variant="outline" className="h-8"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>
-              <a href={mobile(c.phone) ? `https://wa.me/91${mobile(c.phone)}` : undefined} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" className="h-8"><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button></a>
+              <Button size="sm" variant="outline" className="h-8" disabled={!mobile(c.phone)&&!mobile(c.alt_phone)} onClick={()=>onChat(c)}><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button>
               {String(c.email||"").trim()&&<a href={`mailto:${c.email}`}><Button size="sm" variant="outline" className="h-8"><Mail className="w-3.5 h-3.5 mr-1" />Email</Button></a>}
               <Button size="sm" variant="outline" className="h-8" onClick={() => onEdit(c)}>Edit</Button></>}
             </div>

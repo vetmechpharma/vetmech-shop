@@ -1,0 +1,71 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, apiError } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { MessageCircle, Send, X, Loader2, RefreshCw, Paperclip } from "lucide-react";
+import { toast } from "sonner";
+
+const dateTime = value => value ? new Date(value).toLocaleString("en-IN", {timeZone:"Asia/Kolkata", dateStyle:"short", timeStyle:"short"}) : "";
+const nameOf = c => [c.prefix,c.contact_name].filter(Boolean).join(" ") || "Contact";
+
+export function CrmWhatsAppUnread({onOpen}) {
+  const query=useQuery({queryKey:["crm-whatsapp-unread"],queryFn:async()=>(await api.get("/crm/whatsapp/unread")).data,refetchInterval:5000,staleTime:0});
+  return <section className="border rounded-lg bg-white p-3 space-y-2">
+    <div className="flex items-center gap-2"><MessageCircle className="w-5 h-5 text-emerald-700"/><h2 className="font-bold text-sm">New WhatsApp messages</h2>
+      <span className="text-xs rounded-full bg-emerald-100 text-emerald-800 px-2 py-1 font-bold">{query.data?.total??"—"}</span>
+      <Button variant="ghost" size="icon" className="ml-auto h-7 w-7" onClick={()=>query.refetch()} aria-label="Refresh WhatsApp messages"><RefreshCw className="w-4 h-4"/></Button></div>
+    {query.isError?<p className="text-xs text-red-700">Unable to fetch messages: {apiError(query.error)}</p>:query.isLoading?<p className="text-xs text-slate-500">Loading messages…</p>:!query.data?.items?.length?<p className="text-xs text-slate-500">No unread messages from CRM contacts.</p>:
+      <div className="flex gap-2 overflow-x-auto pb-1">{query.data.items.map(c=><button key={c.id} type="button" onClick={()=>onOpen(c)} className="text-left shrink-0 w-64 p-2 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
+        <div className="flex items-center justify-between gap-2"><strong className="text-sm truncate">{nameOf(c)}</strong><span className="rounded-full px-2 bg-emerald-700 text-white text-xs">{c.unread}</span></div>
+        <p className="text-xs truncate">{c.phone} · {c.last_message}</p><p className="text-[10px] text-slate-500">{dateTime(c.last_at)}</p>
+      </button>)}</div>}
+  </section>;
+}
+
+export default function CrmWhatsAppChat({contact,onClose}) {
+  const qc=useQueryClient();
+  const [text,setText]=useState("");
+  const [phone,setPhone]=useState("");
+  const [limit,setLimit]=useState(100);
+  const scroll=useRef(null);
+  const reading=useRef(false);
+  const queryKey=["crm-whatsapp-chat",contact.id,limit];
+  const base="/crm/customers/"+encodeURIComponent(contact.id)+"/whatsapp";
+  const query=useQuery({queryKey,queryFn:async()=>(await api.get(base,{params:{limit}})).data,refetchInterval:4000,staleTime:0});
+  const items=query.data?.items||[];
+  const lastId=items[items.length-1]?.id;
+  useEffect(()=>{ if (!phone && query.data) setPhone(query.data.primary||query.data.phones?.[0]||""); },[phone,query.data]);
+  useEffect(()=>{ if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight; },[lastId]);
+  useEffect(()=>{
+    if(!query.data||reading.current||document.visibilityState!=="visible")return;
+    const ids=query.data.items.filter(m=>m.unread&&m.direction==="incoming").map(m=>m.id);
+    if(!ids.length)return;
+    reading.current=true;
+    api.post(base+"/read",{ids}).then(()=>{qc.invalidateQueries({queryKey:["crm-whatsapp-unread"]});qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});}).catch(()=>{}).finally(()=>{reading.current=false;});
+  },[query.data,base,qc,contact.id]);
+  const send=useMutation({mutationFn:async()=> (await api.post(base,{text:text.trim(),phone})).data,
+    onSuccess:m=>{if(m.status==="sent"){setText("");}else{toast.error(m.status==="simulated"?"WhatsApp gateway is not configured; message not sent":"Message not sent. Check gateway connection.");}qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});},onError:e=>toast.error(apiError(e))});
+  return <section role="region" aria-label={"WhatsApp chat with "+nameOf(contact)} className="fixed bottom-3 right-3 z-40 flex flex-col bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden w-[min(420px,calc(100vw-24px))] h-[min(520px,62vh)]">
+    <header className="bg-emerald-800 text-white flex items-center gap-2 p-3 shrink-0">
+      <MessageCircle className="w-5 h-5 shrink-0"/><div className="min-w-0 flex-1"><h3 className="font-bold truncate">{nameOf(contact)}</h3><p className="text-xs text-emerald-100 truncate">{phone||contact.phone}</p></div>
+      <Button variant="ghost" size="icon" className="text-white hover:bg-emerald-700 h-8 w-8" aria-label="Close chat" onClick={onClose}><X className="w-5 h-5"/></Button>
+    </header>
+    {query.data?.phones?.length>1&&<label className="text-xs flex items-center gap-2 p-2 border-b">Send to<select className="border rounded p-1 flex-1" value={phone} onChange={e=>setPhone(e.target.value)}>{query.data.phones.map(n=><option key={n}>{n}</option>)}</select></label>}
+    <div ref={scroll} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2 bg-[#eee9e1]">
+      {query.isLoading?<Loader2 className="animate-spin mx-auto"/>:query.isError?<p className="text-sm text-red-700">{apiError(query.error)}</p>:<>
+      {query.data?.total>items.length&&<Button variant="outline" className="w-full text-xs" disabled={limit>=500} onClick={()=>setLimit(n=>Math.min(500,n+100))}>{limit>=500?"Showing latest 500 messages":"Load older messages"}</Button>}
+      {!items.length&&<p className="text-center text-xs text-slate-500">No messages captured yet. Start a conversation.</p>}
+      {items.map(m=><div key={m.id} className={"flex "+(m.direction==="outgoing"?"justify-end":"justify-start")}>
+        <div className={"max-w-[88%] rounded-lg px-3 py-2 shadow-sm "+(m.direction==="outgoing"?"bg-[#d9fdd3]":"bg-white")}>
+          {m.text&&<p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>}
+          {m.media_pending&&<p className="text-xs flex gap-1 items-center text-slate-600"><Paperclip size={13}/> Attachment received — download not configured</p>}
+          <p className="text-[10px] mt-1 text-slate-500 text-right">{dateTime(m.created_at)} {m.direction==="outgoing"&&<span className={m.status==="sent"?"text-emerald-800":"text-red-700"}>· {m.status==="sent"?"Sent to gateway":m.status==="simulated"?"Not sent (simulation)":m.status}</span>}</p>
+        </div>
+      </div>)}</>}
+    </div>
+    <form className="shrink-0 p-2 flex gap-2 items-end border-t" onSubmit={e=>{e.preventDefault();if(text.trim()&&phone&&!send.isPending&&!query.isError)send.mutate();}}>
+      <textarea aria-label="Type WhatsApp message" className="border rounded-lg resize-none text-sm p-2 flex-1 min-w-0" rows={2} maxLength={4000} value={text} onChange={e=>setText(e.target.value)} placeholder="Type a message…"/>
+      <Button type="submit" size="icon" className="bg-emerald-700 hover:bg-emerald-800 text-white" disabled={send.isPending||!text.trim()||!phone||query.isError||query.isLoading} aria-label="Send WhatsApp message">{send.isPending?<Loader2 className="animate-spin w-4 h-4"/>:<Send className="w-4 h-4"/>}</Button>
+    </form>
+  </section>;
+}
