@@ -23,8 +23,8 @@ const FIELDS = [
   ["prefix", "Prefix"], ["contact_name", "Name"], ["job", "Job / Designation"],
   ["company_name", "Clinic / Agency / Medical Name"], ["category", "Category"],
   ["phone", "Phone Number"], ["alt_phone", "Additional Phone Number"],
-  ["location", "Location"], ["district", "District"], ["state", "State"],
-  ["lead_grade", "Lead Grade"], ["email", "Email"], ["notes", "Notes"],
+  ["email", "Email ID"], ["location", "Location"], ["district", "District"], ["state", "State"],
+  ["lead_grade", "Lead Grade"], ["notes", "Notes"],
 ];
 const EMPTY = { prefix: "", contact_name: "", category: "Others", lead_grade: "New" };
 const PRIMARY = "bg-red-700 hover:bg-red-800 text-white";
@@ -104,10 +104,11 @@ async function downloadTemplate() {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([FIELDS.map(([, label]) => label)]);
-  ws["!cols"] = FIELDS.map(([key]) => ({ wch: key.includes("phone") ? 23 : 25 }));
+  ws["!cols"] = FIELDS.map(([key]) => ({ wch: key === "email" ? 38 : key.includes("phone") ? 23 : 25 }));
   XLSX.utils.book_append_sheet(wb, ws, "CRM Contacts");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
     ["Instructions"], ["Name and Phone Number are required. Use Indian mobile numbers."],
+    ["Email ID is optional. Enter the customer email address if available."],
     ["Category", ...CATEGORIES], ["Lead Grade", ...GRADES],
     ["Duplicate mobile numbers are skipped; existing contacts are not overwritten."],
     ["Customer / Lead status is assigned automatically."],
@@ -131,7 +132,7 @@ function ImportDialog({ open, onOpenChange }) {
       const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
       const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: false });
       const normalize = v => String(v).toLowerCase().trim().replace(/[^a-z0-9]/g, "");
-      const aliases = { name: "contact_name", contactperson: "contact_name", mobile: "phone", mobilenumber: "phone", phone: "phone", alternatephone: "alt_phone", addphone: "alt_phone", job: "job", companyname: "company_name" };
+      const aliases = { name: "contact_name", contactperson: "contact_name", mobile: "phone", mobilenumber: "phone", phone: "phone", alternatephone: "alt_phone", addphone: "alt_phone", job: "job", companyname: "company_name", email: "email", emailid: "email", emailaddress: "email", customeremail: "email", customeremailid: "email", customeremailaddress: "email" };
       const mapping = (grid[0] || []).map(h => {
         const key = normalize(h);
         return aliases[key] || FIELDS.find(([k, label]) => [normalize(k), normalize(label)].includes(key))?.[0];
@@ -162,7 +163,7 @@ function ImportDialog({ open, onOpenChange }) {
       <Input type="file" accept=".xlsx,.xls,.csv" disabled={upload.isPending || reading} onChange={e => { readFile(e.target.files?.[0]); e.target.value = ""; }} />
       {reading && <p className="text-sm">Reading workbook…</p>}
       {rows.length > 0 && <div><p className="font-semibold mb-2">{filename} · {rows.length} contacts ready for validation</p>
-        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Name", "Phone", "Category", "Grade"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i}><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell></TableRow>)}</TableBody></Table></div>
+        <div className="overflow-x-auto"><Table><TableHeader><TableRow>{["Name", "Phone", "Email ID", "Category", "Grade"].map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 5).map((r, i) => <TableRow key={i}><TableCell>{r.contact_name}</TableCell><TableCell>{r.phone}</TableCell><TableCell>{r.email || "—"}</TableCell><TableCell>{r.category || "Others"}</TableCell><TableCell>{r.lead_grade || "New"}</TableCell></TableRow>)}</TableBody></Table></div>
         {!result && <Button className={PRIMARY + " mt-3"} disabled={upload.isPending} onClick={() => upload.mutate()}>{upload.isPending ? "Importing…" : "Import " + rows.length + " Contacts"}</Button>}
       </div>}
       {result && <div className="border rounded-lg p-3 text-sm space-y-2">
