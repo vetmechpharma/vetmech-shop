@@ -1,9 +1,12 @@
 """Opt-in Windows connector for CRM conversations only; never used for OTP."""
+import base64
 import hmac
 import os
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from wpp_attachment import parse_attachment
 from pymongo import ReturnDocument
 from db import db
 from security import require_module
@@ -82,7 +85,10 @@ async def claim(body: Poll):
     if len(matches) != 1 or matches[0]["id"] != job["contact_id"] or outreach_blocked(matches[0], await crm_suppression(db)):
         await messages.update_one({"id": job["id"], "lease": lease}, {"$set": {"status": "cancelled"}})
         return {"job": None}
-    return {"job": {"id": job["id"], "lease": lease, "phone": "91"+job["phone"], "text": job["text"]}}
+    payload = {"id": job["id"], "lease": lease, "phone": "91"+job["phone"], "text": job["text"]}
+    if job.get("attachment"):
+        payload["attachment"] = {**job["attachment"], "base64": base64.b64encode(job["attachment_bytes"]).decode("ascii")}
+    return {"job": payload}
 
 @router.post("/integrations/wpp/result", dependencies=[Depends(authenticate)])
 async def result(body: Result):
@@ -99,3 +105,35 @@ async def result(body: Result):
     if not updated.modified_count:
         raise HTTPException(409, "Job already finalized")
     return {"ok": True}
+
+@router.post("/integrations/wpp/incoming-attachment", dependencies=[Depends(authenticate)])
+async def incoming_attachment(body: dict):
+    mid = body.get("message_id")
+    if not isinstance(mid, str) or len(mid) != 64:
+        raise HTTPException(400, "Invalid incoming message ID")
+    q = {"_id": mid, "direction": "incoming", "media_pending": True}
+    row = await db[COL].find_one(q, {"attachment_bytes": 0})
+    if not row:
+        return {"ok": True, "skipped": True}
+    from routers.tickets import _crm_accounts
+    stored = await db.crm_customers.find({}, {"_id": 0}).to_list(None)
+    matches = [c for c in directory_contacts(stored, await _crm_accounts(), True)
+               if row["phone"] in contact_phones(c)]
+    if len(matches) != 1 or matches[0]["id"] != row["contact_id"] or outreach_blocked(matches[0], await crm_suppression(db)):
+        return {"ok": True, "skipped": True}
+    metadata, data = parse_attachment(body.get("attachment"))
+    await db[COL].update_one(q, {"$set": {"attachment": metadata,
+        "attachment_bytes": data, "media_pending": False}})
+    return {"ok": True}
+
+@router.get("/crm/customers/{cid}/whatsapp/attachment/{mid}")
+async def download_attachment(cid: str, mid: str, admin=Depends(require_module("tickets"))):
+    from routers.tickets import _crm_chat_contact
+    await _crm_chat_contact(cid, admin)
+    row = await db[COL].find_one({"contact_id": cid, "id": mid, "attachment_bytes": {"$exists": True}},
+                                {"attachment": 1, "attachment_bytes": 1})
+    if not row:
+        raise HTTPException(404, "Attachment not available")
+    return Response(bytes(row["attachment_bytes"]), media_type="application/octet-stream", headers={
+        "Content-Disposition": 'attachment; filename="' + row["attachment"]["name"] + '"',
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
