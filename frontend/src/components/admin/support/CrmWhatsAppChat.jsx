@@ -15,7 +15,7 @@ export function CrmWhatsAppUnread({onOpen}) {
     <div className="flex items-center gap-2"><MessageCircle className="w-5 h-5 text-emerald-700"/><h2 className="font-bold text-sm">New WhatsApp messages</h2>
       <span className="text-xs rounded-full bg-emerald-100 text-emerald-800 px-2 py-1 font-bold">{query.data?.total??"—"}</span>
       <Button variant="ghost" size="icon" className="ml-auto h-7 w-7" onClick={()=>query.refetch()} aria-label="Refresh WhatsApp messages"><RefreshCw className="w-4 h-4"/></Button></div>
-    {bridge.data?.enabled&&<p className="text-xs font-semibold text-slate-700">Windows WhatsApp: {bridge.data.connected?"Connected":bridge.data.online?"WhatsApp not linked":"Connector offline — messages will queue"}</p>}
+    {bridge.data?.enabled&&<p className="text-xs font-semibold text-slate-700">Windows WhatsApp: {!bridge.data.configured?"Configuration incomplete":bridge.data.connected?"Connected":bridge.data.online?"WhatsApp not linked":"Connector offline — messages will queue"}</p>}
     {query.isError?<p className="text-xs text-red-700">Unable to fetch messages: {apiError(query.error)}</p>:query.isLoading?<p className="text-xs text-slate-500">Loading messages…</p>:!query.data?.items?.length?<p className="text-xs text-slate-500">No unread messages from CRM contacts.</p>:
       <div className="flex gap-2 overflow-x-auto pb-1">{query.data.items.map(c=><button key={c.id} type="button" onClick={()=>onOpen(c)} className="text-left shrink-0 w-64 p-2 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
         <div className="flex items-center justify-between gap-2"><strong className="text-sm truncate">{nameOf(c)}</strong><span className="rounded-full px-2 bg-emerald-700 text-white text-xs">{c.unread}</span></div>
