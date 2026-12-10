@@ -222,7 +222,7 @@ function FollowupDialog({ contact, onClose }) {
   </Dialog>;
 }
 export default function CrmCustomers() {
-  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
+  const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -233,11 +233,21 @@ export default function CrmCustomers() {
   const f = filters;
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["crm-customers", filters, page],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
     staleTime: 0, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
-  const set = (key,value) => {setFilters(old=>({...old,[key]:value}));setPage(1);};
-  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
+  const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
+    queryKey: ["crm-customers", "locations"],
+    queryFn: async () => (await api.get("/crm/customers/locations")).data,
+    staleTime: 0, refetchOnWindowFocus: true,
+  });
+  const stateOptions = (locations?.states || []).map(x=>[x.value,x.label]);
+  const districtOptions = Array.from(new Map((locations?.districts || [])
+    .filter(x=>!f.state || x.state===f.state).map(x=>[x.value,x.label])).entries());
+  if (f.state && !stateOptions.some(x=>x[0]===f.state)) stateOptions.push([f.state,f.state]);
+  if (f.district && !districtOptions.some(x=>x[0]===f.district)) districtOptions.push([f.district,f.district]);
+  const set = (key,value) => {setFilters(old=>({...old,[key]:value,...(key==="state"?{district:""}:{})}));setPage(1);};
+  const reset = () => {setFilters({q:"",status:"",category:"",grade:"",state:"",district:"",account:"",order:"",days:"30",lastStatus:"",followup:"",asOf:"",min:"",max:""});setPage(1);};
   const counts = data?.counts || {};
   const canOrders = data?.permissions?.orders;
   const canCustomers = data?.permissions?.customers;
@@ -259,6 +269,9 @@ export default function CrmCustomers() {
         {choice("status","CRM status",[["","All"],["Customer","Customer"],["Lead","Lead"]])}
         {choice("category","Category",[["","All"],...CATEGORIES.map(x=>[x,x])])}
         {choice("grade","Lead grade",[["","All"],...GRADES.map(x=>[x,x])])}
+        {choice("state","State",[["","All states"],...stateOptions])}
+        {choice("district","District",[["","All districts"],...districtOptions])}
+        {locationsError&&<div className="text-xs text-red-700">Unable to load locations. <button type="button" className="underline" onClick={()=>refetchLocations()}>Retry</button></div>}
         {canCustomers&&choice("account","Customer 360 account",[["","All"],...ACCOUNT])}
         {canOrders&&choice("order","Order activity",[["","All"],["ordered","Has orders"],["never","No order till date"],["inactive","No order in last N days (incl. never)"],["recent","Ordered in last N days"]])}
         {canOrders&&<label className="text-xs font-semibold text-slate-600">Order inactivity days<Input className="mt-1 h-9" type="number" min="1" max="3650" value={f.days} onChange={e=>set("days",e.target.value)}/></label>}

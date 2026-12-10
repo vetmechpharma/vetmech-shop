@@ -9,7 +9,8 @@ from db import db, paginate
 from security import require_module, get_current_admin, resolved_status, customer_status_label
 from helpers import new_id, now_iso, log_audit, send_whatsapp
 from crm_contacts import (contact_payload, contact_phones, contact_view, registered_phones,
-                          crm_today, crm_date, match_account, order_summary, followup_state, order_matches)
+                          crm_today, crm_date, match_account, order_summary, followup_state, order_matches,
+                          location_matches, location_options)
 from routers.customer_360 import permitted
 
 router = APIRouter(prefix="/api", tags=["tickets"])
@@ -316,6 +317,7 @@ def _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of):
 async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    category: Optional[str] = None, lead_grade: Optional[str] = None,
                    contact_status: Optional[str] = None, account_status: Optional[str] = None,
+                   state: Optional[str] = None, district: Optional[str] = None,
                    order_mode: Optional[str] = None, inactive_days: int = Query(30, ge=1, le=3650),
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
@@ -343,6 +345,8 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     raw_rows = []
     ids = set()
     async for raw in db.crm_customers.find(query, {"_id": 0}).sort("created_at", -1):
+        if not location_matches(raw, state, district):
+            continue
         c = contact_view(raw, accounts.keys())
         if category and c["category"] != category:
             continue
@@ -395,6 +399,14 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             "pages": (total + limit - 1) // limit, "counts": counts,
             "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders},
             "order_statuses": sorted(order_statuses)}
+
+
+@router.get("/crm/customers/locations")
+async def crm_locations(admin=Depends(require_tickets)):
+    contacts = []
+    async for contact in db.crm_customers.find({}, {"_id": 0, "state": 1, "district": 1}):
+        contacts.append(contact)
+    return location_options(contacts)
 
 
 @router.get("/crm/customers/{cid}")

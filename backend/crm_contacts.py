@@ -130,3 +130,31 @@ def order_matches(contact, mode, days):
     if mode == "recent":
         return age is not None and age < days
     return False
+
+
+def location_key(value):
+    """Normalize case and whitespace without changing stored contact details."""
+    return " ".join(str(value or "").split()).casefold()
+
+
+def location_matches(contact, state=None, district=None):
+    return ((not state or location_key(contact.get("state")) == location_key(state))
+            and (not district or location_key(contact.get("district")) == location_key(district)))
+
+
+def location_options(contacts):
+    states, districts = {}, {}
+    for contact in contacts:
+        state = " ".join(str(contact.get("state") or "").split())
+        district = " ".join(str(contact.get("district") or "").split())
+        sk, dk = location_key(state), location_key(district)
+        if sk:
+            states[sk] = min(states.get(sk, state), state)
+        if dk:
+            key = (sk, dk)
+            districts[key] = min(districts.get(key, district), district)
+    return {
+        "states": [{"value": k, "label": states[k]} for k in sorted(states)],
+        "districts": [{"state": sk, "value": dk, "label": districts[(sk, dk)]}
+                      for sk, dk in sorted(districts, key=lambda pair: (pair[1], pair[0]))],
+    }

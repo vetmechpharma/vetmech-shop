@@ -29,3 +29,23 @@ def test_account_ambiguity():
     a, b = {"id": "a"}, {"id": "b"}
     assert match_account(contact, {"9876543210": [a]}) == (a, False)
     assert match_account(contact, {"9876543210": [a], "8765432109": [b]}) == (None, True)
+
+
+def test_location_filters_and_options():
+    from crm_contacts import location_matches, location_options
+    contacts = [
+        {"state": "Tamil Nadu", "district": "Tiruppur"},
+        {"state": " tamil  nadu ", "district": "TIRUPPUR"},
+        {"state": "Tamil Nadu", "district": "Coimbatore"},
+        {"state": "Kerala", "district": "Palakkad"},
+        {"district": "Unknown state district"},
+        {},
+    ]
+    options = location_options(contacts)
+    assert {row["value"] for row in options["states"]} == {"tamil nadu", "kerala"}
+    assert {row["value"] for row in options["districts"] if row["state"] == "tamil nadu"} == {"tiruppur", "coimbatore"}
+    assert location_matches(contacts[1], "TAMIL NADU", "tiruppur")
+    assert location_matches(contacts[3], None, "Palakkad")
+    assert not location_matches(contacts[3], "Tamil Nadu", None)
+    assert not location_matches(contacts[0], "Tamil Nadu", "Tirup")
+    assert location_matches({}, None, None)
