@@ -158,3 +158,52 @@ def location_options(contacts):
         "districts": [{"state": sk, "value": dk, "label": districts[(sk, dk)]}
                       for sk, dk in sorted(districts, key=lambda pair: (pair[1], pair[0]))],
     }
+
+
+REGISTERED_PREFIX = "registered:"
+ACCOUNT_CATEGORIES = {"doctor": "Doctor", "clinic": "Clinic", "medical_shop": "Medical",
+                      "agency": "Others", "distributor": "Distributor", "farm": "Farmer",
+                      "farmer": "Farmer", "li": "LI", "other": "Others"}
+
+
+def registered_contact(account):
+    """CRM-safe projection, never include credentials or other account internals."""
+    address = account.get("default_address") or {}
+    if not isinstance(address, dict):
+        address = {}
+    return {
+        "id": REGISTERED_PREFIX + str(account["id"]),
+        "prefix": account.get("prefix") or "", "contact_name": account.get("name") or "",
+        "phone": phone_key(account.get("normalized_mobile")) or phone_key(account.get("mobile")) or str(account.get("mobile") or ""),
+        "alt_phone": "", "email": account.get("email") or "", "company_name": account.get("company_name") or "",
+        "state": account.get("state") or address.get("state") or "",
+        "district": account.get("district") or address.get("district") or "",
+        "location": account.get("location") or address.get("city") or "",
+        "address": (account.get("address") if isinstance(account.get("address"), str) else "") or address.get("line1") or "",
+        "category": ACCOUNT_CATEGORIES.get(str(account.get("category") or "").lower(), "Others"),
+        "customer_type": "Other", "lead_grade": "New", "job": "", "notes": "",
+        "source": "registered_customer", "created_at": account.get("created_at") or "",
+        "virtual_contact": True,
+    }
+
+
+def directory_contacts(stored, accounts, include_registered):
+    """Existing CRM rows win; add only unmatched registered accounts for authorized staff."""
+    covered = set()
+    for raw in stored:
+        account, _ = match_account(raw, accounts)
+        for number in contact_phones(raw):
+            covered.update(a["id"] for a in accounts.get(number, []) if a.get("id"))
+        if account and include_registered:
+            profile = registered_contact(account)
+            raw = {**raw, **{k: profile[k] for k in ("state", "district", "location")
+                              if not raw.get(k) and profile.get(k)}}
+        yield raw
+    if include_registered:
+        seen = set()
+        for values in accounts.values():
+            for account in values:
+                cid = account["id"]
+                if cid not in covered and cid not in seen:
+                    seen.add(cid)
+                    yield registered_contact(account)

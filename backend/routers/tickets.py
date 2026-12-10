@@ -4,13 +4,14 @@ from datetime import date, datetime, timezone, timedelta
 from collections import Counter, defaultdict
 from fastapi import APIRouter, HTTPException, Depends, Body, Query, Request
 from typing import Optional
+from pymongo.errors import DuplicateKeyError
 
 from db import db, paginate
 from security import require_module, get_current_admin, resolved_status, customer_status_label
 from helpers import new_id, now_iso, log_audit, send_whatsapp
 from crm_contacts import (contact_payload, contact_phones, contact_view, registered_phones,
                           crm_today, crm_date, match_account, order_summary, followup_state, order_matches,
-                          location_matches, location_options)
+                          location_matches, location_options, registered_contact, directory_contacts, REGISTERED_PREFIX)
 from routers.customer_360 import permitted
 from crm_enquiries import CONTACT_FORM_TAG
 
@@ -279,10 +280,13 @@ def _crm_payload(body, existing=None):
 
 async def _crm_accounts():
     by_phone = defaultdict(list)
-    fields = {"_id": 0, "id": 1, "mobile": 1, "normalized_mobile": 1, "status": 1, "active": 1}
+    fields = {key: 1 for key in ("id", "mobile", "normalized_mobile", "status", "active", "prefix", "name",
+              "email", "company_name", "state", "district", "location", "address", "default_address", "category", "created_at")}
+    fields["_id"] = 0
     async for account in db.customers.find({"status": {"$ne": "deleted"}}, fields):
-        for phone in registered_phones(account):
-            by_phone[phone].append(account)
+        if account.get("id"):
+            for phone in registered_phones(account):
+                by_phone[phone].append(account)
     return by_phone
 
 
@@ -298,6 +302,11 @@ async def _crm_order_summaries(ids, today):
 def _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of):
     c = contact_view(raw, accounts.keys())
     account, ambiguous = match_account(raw, accounts)
+    if raw.get("virtual_contact"):
+        c["contact_status"] = "Customer"
+        account = next((a for phone in contact_phones(raw) for a in accounts.get(phone, [])
+                        if REGISTERED_PREFIX + str(a["id"]) == raw["id"]), account)
+        ambiguous = False
     c["account_match_ambiguous"] = ambiguous
     if account and can_customer:
         c["registered_customer_id"] = account["id"]
@@ -312,6 +321,33 @@ def _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of):
     c["followup_status"] = followup_state(raw, as_of)
     c.pop("crm_followups", None)
     return c
+
+
+async def _crm_directory(accounts, admin):
+    stored = []
+    async for row in db.crm_customers.find({}, {"_id": 0}).sort("created_at", -1):
+        stored.append(row)
+    return list(directory_contacts(stored, accounts, permitted(admin, "customers")))
+
+
+async def _crm_get_contact(cid, admin, materialize=False):
+    current = await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+    if current or not isinstance(cid, str) or not cid.startswith(REGISTERED_PREFIX):
+        return current
+    if not permitted(admin, "customers"):
+        return None
+    accounts = await _crm_accounts()
+    directory = await _crm_directory(accounts, admin)
+    virtual = next((row for row in directory if row["id"] == cid and row.get("virtual_contact")), None)
+    if not virtual or not materialize:
+        return virtual
+    doc = {key: value for key, value in virtual.items() if key != "virtual_contact"}
+    # Materialize only on an explicit edit, follow-up or ticket action.
+    try:
+        await db.crm_customers.update_one({"_id": cid}, {"$setOnInsert": doc}, upsert=True)
+    except DuplicateKeyError:
+        pass
+    return await db.crm_customers.find_one({"id": cid}, {"_id": 0})
 
 
 @router.get("/crm/customers")
@@ -333,41 +369,41 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
         raise HTTPException(403, "Customer and order permissions required")
     if account_status and not can_customer:
         raise HTTPException(403, "Customer permission required")
-    query = {}
-    if enquiry_source == "contact_form":
-        query["tags"] = CONTACT_FORM_TAG
-    if customer_type:
-        query["customer_type"] = customer_type
-    if q:
-        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
-        query["$or"] = [{field: rx} for field in (
-            "contact_name", "company_name", "phone", "alt_phone", "email", "job",
-            "location", "district", "state", "prefix", "notes", "address"
-        )]
     page, limit = max(page, 1), max(1, min(limit, 200))
     accounts = await _crm_accounts()
-    raw_rows = []
-    ids = set()
-    async for raw in db.crm_customers.find(query, {"_id": 0}).sort("created_at", -1):
-        if not location_matches(raw, state, district):
-            continue
-        c = contact_view(raw, accounts.keys())
-        if category and c["category"] != category:
-            continue
-        if lead_grade and c["lead_grade"] != lead_grade:
-            continue
-        raw_rows.append(raw)
-        account, _ = match_account(raw, accounts)
-        if account and can_orders:
-            ids.add(account["id"])
+    raw_rows = await _crm_directory(accounts, admin)
+    ids = {a["id"] for values in accounts.values() for a in values} if can_orders else set()
     summaries = await _crm_order_summaries(sorted(ids), today) if can_orders else {}
     counts = {"Customer": 0, "Lead": 0, "never": 0, "inactive": 0, "today": 0, "overdue": 0, "upcoming": 0, "uncontacted": 0}
     rows = []
     order_statuses = set()
+    search = (q or "").strip().casefold()
     for raw in raw_rows:
         c = _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of)
+        # Dashboard totals are independent of table filters (day threshold and as-of still apply).
+        counts[c["contact_status"]] += 1
+        counts["never"] += int(order_matches(c, "never", inactive_days))
+        counts["inactive"] += int(order_matches(c, "inactive", inactive_days))
+        counts["uncontacted"] += int(c["contact_count"] == 0)
+        if c["followup_status"] != "none":
+            counts[c["followup_status"]] += 1
         if c.get("last_order_status"):
             order_statuses.add(c["last_order_status"])
+        if enquiry_source == "contact_form" and CONTACT_FORM_TAG not in (c.get("tags") or []):
+            continue
+        if customer_type and c.get("customer_type") != customer_type:
+            continue
+        if search and not any(search in str(c.get(field) or "").casefold() for field in (
+            "contact_name", "company_name", "phone", "alt_phone", "email", "job",
+            "location", "district", "state", "prefix", "notes", "address"
+        )):
+            continue
+        if not location_matches(c, state, district):
+            continue
+        if category and c["category"] != category:
+            continue
+        if lead_grade and c["lead_grade"] != lead_grade:
+            continue
         if account_status and c.get("account_status") != account_status:
             continue
         if not order_matches(c, order_mode, inactive_days):
@@ -378,12 +414,6 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             continue
         if contact_max is not None and c["contact_count"] > contact_max:
             continue
-        counts[c["contact_status"]] += 1
-        counts["never"] += int(order_matches(c, "never", inactive_days))
-        counts["inactive"] += int(order_matches(c, "inactive", inactive_days))
-        counts["uncontacted"] += int(c["contact_count"] == 0)
-        if c["followup_status"] != "none":
-            counts[c["followup_status"]] += 1
         if contact_status and c["contact_status"] != contact_status:
             continue
         if followup == "due":
@@ -409,15 +439,13 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
 
 @router.get("/crm/customers/locations")
 async def crm_locations(admin=Depends(require_tickets)):
-    contacts = []
-    async for contact in db.crm_customers.find({}, {"_id": 0, "state": 1, "district": 1}):
-        contacts.append(contact)
-    return location_options(contacts)
+    accounts = await _crm_accounts()
+    return location_options(await _crm_directory(accounts, admin))
 
 
 @router.get("/crm/customers/{cid}")
 async def get_crm(cid: str, admin=Depends(require_tickets)):
-    c = await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+    c = await _crm_get_contact(cid, admin)
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     tickets = [decorate(t) for t in await db.tickets.find({"customer_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(500)]
@@ -439,6 +467,8 @@ async def get_crm(cid: str, admin=Depends(require_tickets)):
     account, _ = match_account(c, accounts)
     can_customer = permitted(admin, "customers")
     can_orders = can_customer and permitted(admin, "orders")
+    if c.get("virtual_contact"):
+        account = next((a for values in accounts.values() for a in values if REGISTERED_PREFIX + str(a["id"]) == cid), None)
     summaries = await _crm_order_summaries([account["id"]], crm_today()) if account and can_orders else {}
     result = _crm_enrich(c, accounts, summaries, can_customer, can_orders, crm_today())
     result["crm_followups"] = list(reversed(c.get("crm_followups") or []))
@@ -479,6 +509,7 @@ async def crm_followup(cid: str, body: dict = Body(...), admin=Depends(require_t
     changes = {"updated_at": entry["at"], "next_followup_date": due}
     if action == "contact":
         changes.update(last_contact_at=entry["at"], last_contact_outcome=outcome)
+    await _crm_get_contact(cid, admin, materialize=True)
     result = await db.crm_customers.update_one({"id": cid}, {"$push": {"crm_followups": entry}, "$set": changes})
     if not result.matched_count:
         raise HTTPException(404, "Contact not found")
@@ -534,7 +565,7 @@ async def import_crm(body: dict = Body(...), admin=Depends(require_tickets)):
 
 @router.put("/crm/customers/{cid}")
 async def update_crm(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
-    current = await db.crm_customers.find_one({"id": cid}, {"_id": 0})
+    current = await _crm_get_contact(cid, admin, materialize=True)
     if not current:
         raise HTTPException(status_code=404, detail="Contact not found")
     fields = _crm_payload(body, current)
@@ -689,7 +720,7 @@ async def get_ticket(tid: str, admin=Depends(require_tickets)):
 
 @router.post("/tickets")
 async def create_ticket(body: dict = Body(...), admin=Depends(require_tickets)):
-    cust = await db.crm_customers.find_one({"id": body.get("customer_id")}, {"_id": 0})
+    cust = await _crm_get_contact(body.get("customer_id"), admin, materialize=True)
     if not cust:
         raise HTTPException(status_code=400, detail="Valid customer is required")
     assignee = await db.admin_users.find_one({"id": body.get("assignee_id")}, {"_id": 0}) if body.get("assignee_id") else None

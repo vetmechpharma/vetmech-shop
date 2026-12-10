@@ -232,10 +232,10 @@ export default function CrmCustomers() {
   const [ticketId, setTicketId] = useState(null);
   const [followContact, setFollowContact] = useState(null);
   const f = filters;
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ["crm-customers", filters, page],
     queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
-    staleTime: 0, refetchOnWindowFocus: "always", refetchInterval: 30000,
+    staleTime: 0, placeholderData: previous => previous, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
   const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
     queryKey: ["crm-customers", "locations"],
@@ -254,6 +254,12 @@ export default function CrmCustomers() {
   const canCustomers = data?.permissions?.customers;
   const choice = (key,label,options) => <SelectFilter label={label} value={f[key]} onChange={v=>set(key,v)} options={options}/>;
   const cards = [["All Contacts","status","",(counts.Customer||0)+(counts.Lead||0)],["Customers","status","Customer",counts.Customer],["Leads","status","Lead",counts.Lead],["Due on date","followup","today",counts.today],["Overdue","followup","overdue",counts.overdue],["Upcoming","followup","upcoming",counts.upcoming],...(canOrders?[["Never ordered","order","never",counts.never],["Inactive / no order","order","inactive",counts.inactive]]:[])];
+  const activeQuick = f.status ? ["status",f.status] : f.followup ? ["followup",f.followup] : f.order ? ["order",f.order] : ["status",""];
+  const selectCard = (key,value) => {
+    if (!value) { reset(); return; }
+    setFilters(old=>({...old,status:"",followup:"",order:"",[key]:value}));
+    setPage(1);
+  };
   const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Location","District","State","Grade","Email","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
@@ -261,10 +267,10 @@ export default function CrmCustomers() {
       <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
     </div>
     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
-      {cards.map(([label,key,value,count])=><button type="button" key={label} onClick={()=>set(key,value)} className={"text-left border rounded-lg p-3 bg-white "+(f[key]===value?"border-red-600 ring-1 ring-red-600":"border-slate-200")}><span className="text-xs font-semibold text-slate-600">{label}</span><span className="block text-2xl font-bold mt-1 text-slate-900">{isLoading?"—":count||0}</span></button>)}
+      {cards.map(([label,key,value,count])=><button type="button" key={label} onClick={()=>selectCard(key,value)} className={"text-left border rounded-lg p-3 bg-white "+(activeQuick[0]===key&&activeQuick[1]===value?"border-red-600 ring-1 ring-red-600":"border-slate-200")}><span className="text-xs font-semibold text-slate-600">{label}</span><span className="block text-2xl font-bold mt-1 text-slate-900">{isLoading||isError||!data?"—":count??0}</span></button>)}
     </div>
     <div className="bg-white border rounded-lg p-3 space-y-3">
-      <div className="flex justify-between items-center"><h2 className="font-bold text-sm">Filters</h2><Button size="sm" variant="outline" onClick={reset}>Clear all filters</Button></div>
+      <div className="flex justify-between items-center"><h2 className="font-bold text-sm">Filters {isFetching&&<span className="text-xs font-normal text-slate-500">· Updating…</span>}</h2><Button size="sm" variant="outline" onClick={reset}>Clear all filters</Button></div>
       <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         <label className="text-xs font-semibold text-slate-600 col-span-2">Search contact<div className="relative mt-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><Input className="pl-9 h-9" placeholder="Name, phone, district, state..." value={f.q} onChange={e=>set("q",e.target.value)} data-testid="crm-search"/></div></label>
         {choice("status","CRM status",[["","All"],["Customer","Customer"],["Lead","Lead"]])}
@@ -283,11 +289,11 @@ export default function CrmCustomers() {
         <label className="text-xs font-semibold text-slate-600">Min. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.min} onChange={e=>set("min",e.target.value)} placeholder="Any"/></label>
         <label className="text-xs font-semibold text-slate-600">Max. contact attempts<Input className="mt-1 h-9" type="number" min="0" value={f.max} onChange={e=>set("max",e.target.value)} placeholder="Any"/></label>
       </div>
-      <p className="text-xs text-slate-500">Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Scroll horizontally to see all columns.</p>
+      <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Scroll horizontally to see all columns.</p>
     </div>
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
       <Table className="text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i===0?"sticky left-0 z-10 bg-slate-100":"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
-        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts. <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts</TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
+        {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.followup_status==="today"?"bg-red-50":c.followup_status==="overdue"?"bg-amber-50":""}>
           <TableCell className="sticky left-0 z-10 bg-white"><ContactBadge status={c.contact_status}/></TableCell>
           <TableCell>{c.account_match_ambiguous?"Multiple matches":c.account_status_label||(c.contact_status==="Customer"?"Restricted":"—")}</TableCell>
           <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
