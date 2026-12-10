@@ -48,10 +48,28 @@ async function main() {
     try {
       let bytes=0; const chunks=[];
       for await(const chunk of req){bytes+=chunk.length;if(bytes>1024*1024){res.writeHead(413).end();return;}chunks.push(chunk);}
-      const normalized=normalizeIncoming(JSON.parse(Buffer.concat(chunks).toString('utf8')),session);
+      const raw=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if(raw.event==='onmessage' && raw.session===session && !raw.fromMe && !raw.isGroupMsg && typeof raw.from==='string' && /^\d+@lid$/.test(raw.from)){
+        const mapped=await wpp('/contact/pn-lid/'+encodeURIComponent(raw.from));
+        const pn=mapped.data?.phoneNumber;
+        const number=typeof pn==='string'?pn:pn?._serialized;
+        if(mapped.ok && typeof number==='string' && /^91[6-9]\d{9}@c\.us$/.test(number)) raw.from=number;
+      }
+      const normalized=normalizeIncoming(raw,session);
       if(normalized){
         const r=await shop('/whatsapp/webhook',normalized);
         if(!r.ok){res.writeHead(503).end();return;}
+        if(normalized.attachment && r.data?.message_id && (!raw.size || Number(raw.size)<=5*1024*1024)){
+          try{
+            const media=await wpp('/get-media-by-message/'+encodeURIComponent(normalized.message_id));
+            const data=media.data;
+            if(media.ok && typeof data?.base64==='string' && data.base64.length<=6990508){
+              const saved=await shop('/integrations/wpp/incoming-attachment',{message_id:r.data.message_id,attachment:{name:raw.filename||'attachment',mime:data.mimetype,base64:data.base64}});
+              if(!saved.ok) console.warn('Incoming attachment not stored: HTTP '+saved.status);
+            }
+          }catch{console.warn('Incoming attachment download unavailable');}
+        }
+        console.log('Incoming event processed:',r.data?.received?'stored':r.data?.duplicate?'duplicate':'skipped');
       }
       res.writeHead(200,{'Content-Type':'application/json'}).end('{"ok":true}');
     } catch {res.writeHead(503).end();}
@@ -74,11 +92,13 @@ async function main() {
       const job=claimed.data?.job;
       if(job){
         let result={status:'uncertain',provider_id:''};
-        if(!/^91[6-9]\d{9}$/.test(job.phone)||typeof job.text!=='string'||!job.text.trim()||job.text.length>4000){
+        if(!/^91[6-9]\d{9}$/.test(job.phone)||typeof job.text!=='string'||(!job.text.trim()&&!job.attachment)||job.text.length>4000){
           result={status:'failed',provider_id:''};
         }else{
           try{
-            const r=await wpp('/send-message','POST',{phone:job.phone,isGroup:false,isNewsletter:false,isLid:false,message:job.text});
+            const common={phone:job.phone,isGroup:false,isNewsletter:false,isLid:false};
+            const a=job.attachment;
+            const r=a?await wpp('/send-file-base64','POST',{...common,filename:a.name,caption:job.text,base64:'data:'+a.mime+';base64,'+a.base64}):await wpp('/send-message','POST',{...common,message:job.text});
             result=classifySend(r.status,r.data);
           }catch{}
         }
