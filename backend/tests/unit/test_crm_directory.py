@@ -45,3 +45,41 @@ async def test_crm_includes_registered_and_leads_with_stable_totals(client, data
     assert get({"as_of": "2026-12-10", "followup": "today"})["total"] == 1
     locations = client.get("/api/crm/customers/locations", headers=OWNER).json()
     assert {"tamil nadu", "kerala"} <= {x["value"] for x in locations["states"]}
+
+
+@pytest.mark.asyncio
+async def test_registered_email_fallback_in_list_profile_and_search(client, database):
+    await database.admin_users.insert_many([
+        {"id":"owner","role":"super_admin","active":True},
+        {"id":"limited","role":"support_user","active":True},
+    ])
+    await database.customers.insert_many([
+        {"id":"a","name":"A","mobile":"9876543210","email":"registered@example.test"},
+        {"id":"b","name":"B","mobile":"8765432109","email":"account-b@example.test"},
+        {"id":"c","name":"C","mobile":"7654321098","email":"account-c@example.test"},
+        {"id":"d","name":"D","mobile":"9000000001","email":"virtual@example.test"},
+    ])
+    await database.crm_customers.insert_many([
+        {"id":"missing","phone":"+91 98765 43210","contact_name":"Existing","email":"  "},
+        {"id":"explicit","phone":"8765432109","contact_name":"Explicit","email":"crm@example.test"},
+        {"id":"ambiguous","phone":"7654321098","alt_phone":"8765432109","contact_name":"Ambiguous"},
+        {"id":"lead","phone":"9000000002","contact_name":"Lead","email":"lead@example.test"},
+    ])
+    def rows(headers=OWNER, **params):
+        r=client.get("/api/crm/customers",headers=headers,params=params)
+        assert r.status_code==200,r.text
+        return {c["id"]:c for c in r.json()["items"]}
+    result=rows()
+    assert result["missing"]["email"]=="registered@example.test"
+    assert result["explicit"]["email"]=="crm@example.test"
+    assert not result["ambiguous"].get("email")
+    assert result["registered:d"]["email"]=="virtual@example.test"
+    assert result["lead"]["email"]=="lead@example.test"
+    assert set(rows(q="registered@example.test"))=={"missing"}
+    detail=client.get("/api/crm/customers/missing",headers=OWNER)
+    assert detail.status_code==200,detail.text
+    assert detail.json()["email"]=="registered@example.test"
+    assert not rows(headers=LIMITED)["missing"]["email"].strip()
+    assert (await database.crm_customers.find_one({"id":"missing"}))["email"]=="  "
+    await database.customers.update_one({"id":"a"},{"$set":{"email":"updated@example.test"}})
+    assert rows()["missing"]["email"]=="updated@example.test"

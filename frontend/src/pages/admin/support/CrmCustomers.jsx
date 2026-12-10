@@ -89,7 +89,7 @@ export function CustomerDialog({ open, onOpenChange, editing, onSaved }) {
           {input("location", "Location")}
           <StateDistrictFields key={editing?.id || "new-crm"} idPrefix="crm" state={form.state} district={form.district}
             onChange={(state, district) => setForm(f => ({ ...f, state, district }))} />
-          {input("email", "Email (optional)", "email")}
+          {input("email", "Email ID (optional)", "email")}
           <div className="sm:col-span-2">{input("address", "Address (optional)")}</div>
           <div className="sm:col-span-2"><Label htmlFor="crm-notes">Notes / Contact Remarks</Label><Textarea id="crm-notes" value={form.notes || ""} onChange={e => set("notes", e.target.value)} /></div>
         </div>
@@ -265,7 +265,7 @@ export default function CrmCustomers() {
     setPage(1);
   };
   cards.push(["Do Not Contact","crmState","inactive",counts.do_not_contact],["Deleted","crmState","deleted",counts.deleted]);
-  const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Location","District","State","Grade","Email","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
+  const headings = ["Status","Account Status","Prefix","Name","Job","Organisation","Category","Phone","Additional Phone","Email ID","Location","District","State","Grade","Address","Notes","Source","Last Order","Days Since Order","Orders","Last Order Status","Contacts","Last Contact","Last Outcome","Next Follow-up","Actions"];
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
       <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
@@ -277,7 +277,7 @@ export default function CrmCustomers() {
     <div className="bg-white border rounded-lg p-3 space-y-3">
       <div className="flex justify-between items-center"><h2 className="font-bold text-sm">Filters {isFetching&&<span className="text-xs font-normal text-slate-500">· Updating…</span>}</h2><Button size="sm" variant="outline" onClick={reset}>Clear all filters</Button></div>
       <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
-        <label className="text-xs font-semibold text-slate-600 col-span-2">Search contact<div className="relative mt-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><Input className="pl-9 h-9" placeholder="Name, phone, district, state..." value={f.q} onChange={e=>set("q",e.target.value)} data-testid="crm-search"/></div></label>
+        <label className="text-xs font-semibold text-slate-600 col-span-2">Search contact<div className="relative mt-1"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"/><Input className="pl-9 h-9" placeholder="Name, phone, email, district, state..." value={f.q} onChange={e=>set("q",e.target.value)} data-testid="crm-search"/></div></label>
         {choice("crmState","Contact availability",[["active","Active contacts"],["inactive","Inactive — Do Not Contact"],["deleted","Deleted contacts"]])}
         {choice("status","CRM status",[["","All"],["Customer","Customer"],["Lead","Lead"]])}
         {choice("category","Category",[["","All"],...CATEGORIES.map(x=>[x,x])])}
@@ -303,9 +303,11 @@ export default function CrmCustomers() {
           <TableCell className={"sticky left-0 z-10 "+(c.do_not_contact?"bg-red-100":"bg-white")}><ContactBadge status={c.contact_status}/>{c.do_not_contact&&<span className="ml-2 font-bold text-red-800">{c.crm_state==="deleted"?"Deleted":"DO NOT CONTACT"}</span>}</TableCell>
           <TableCell>{c.account_match_ambiguous?"Multiple matches":c.account_status_label||(c.contact_status==="Customer"?"Restricted":"—")}</TableCell>
           <TableCell>{c.prefix||"—"}</TableCell><TableCell className="font-bold">{c.contact_name||"—"}</TableCell>
-          {["job","company_name","category","phone","alt_phone","location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
+          {["job","company_name","category","phone","alt_phone"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
+          <TableCell className="whitespace-nowrap" title={c.email||""}>{String(c.email||"").trim()||<span className="text-slate-400">Not available</span>}</TableCell>
+          {["location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
           <TableCell><GradeBadge grade={c.lead_grade}/></TableCell>
-          {["email","address","notes"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
+          {["address","notes"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
           <TableCell>{c.tags?.includes("Contact Form Enquiry")?<button type="button" className="rounded bg-blue-100 text-blue-900 px-2 py-1 font-semibold" onClick={()=>setDetailId(c.id)}>Contact Form Enquiry ({c.enquiry_count||0})</button>:orderLabel(c.source)||"—"}</TableCell>
           <TableCell>{c.contact_status==="Lead"?"—":!c.orders_visible?"Restricted":c.order_count===0?<span className="font-bold text-red-700">No order till date</span>:dateLabel(c.last_order_at)}</TableCell>
           <TableCell className="font-bold">{c.last_order_days==null?"—":c.last_order_days+" days"}</TableCell><TableCell>{c.orders_visible?c.order_count:"—"}</TableCell><TableCell>{orderLabel(c.last_order_status)||"—"}</TableCell>
@@ -340,10 +342,11 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket }) {
           <>
             <SheetHeader><SheetTitle className="font-heading">{[c.prefix, c.contact_name].filter(Boolean).join(" ")}</SheetTitle></SheetHeader>
             <p className="text-sm text-slate-500">{[c.job, c.company_name, c.category].filter(Boolean).join(" · ")}</p><div className="flex gap-2 mt-2"><ContactBadge status={c.contact_status} /><GradeBadge grade={c.lead_grade} /></div><p className="text-sm mt-2">{c.phone}{c.alt_phone ? " / " + c.alt_phone : ""}</p>
+            <p className="text-sm mt-1 break-all"><span className="font-medium">Email ID: </span>{String(c.email||"").trim()||"Not available"}</p>
             <div className="flex flex-wrap gap-2 mt-3">
               {c.do_not_contact?<span className="font-bold text-red-800">DO NOT CONTACT — no further follow-up</span>:<><a href={`tel:${c.phone}`}><Button size="sm" variant="outline" className="h-8"><Phone className="w-3.5 h-3.5 mr-1" />Call</Button></a>
               <a href={mobile(c.phone) ? `https://wa.me/91${mobile(c.phone)}` : undefined} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" className="h-8"><MessageCircle className="w-3.5 h-3.5 mr-1" />WhatsApp</Button></a>
-              <a href={`mailto:${c.email}`}><Button size="sm" variant="outline" className="h-8"><Mail className="w-3.5 h-3.5 mr-1" />Email</Button></a>
+              {String(c.email||"").trim()&&<a href={`mailto:${c.email}`}><Button size="sm" variant="outline" className="h-8"><Mail className="w-3.5 h-3.5 mr-1" />Email</Button></a>}
               <Button size="sm" variant="outline" className="h-8" onClick={() => onEdit(c)}>Edit</Button></>}
             </div>
             <div className="text-sm text-slate-500 mt-3 flex gap-2"><MapPin className="w-4 h-4 flex-shrink-0" />{[c.location, c.district, c.state, c.address].filter(Boolean).join(', ')}</div>{c.notes && <p className="text-sm mt-3 whitespace-pre-wrap">{c.notes}</p>}

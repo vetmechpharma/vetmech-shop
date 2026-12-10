@@ -312,6 +312,10 @@ def _crm_enrich(raw, accounts, summaries, can_customer, can_orders, as_of):
         ambiguous = False
     c["account_match_ambiguous"] = ambiguous
     if account and can_customer:
+        # Use the live registered email when the CRM copy is empty, including older leads.
+        # Keep explicit CRM email values, and never borrow from ambiguous accounts.
+        if not str(c.get("email") or "").strip() and not ambiguous:
+            c["email"] = str(account.get("email") or "").strip()
         c["registered_customer_id"] = account["id"]
         c["account_status"] = resolved_status(account)
         c["account_status_label"] = customer_status_label(c["account_status"])
