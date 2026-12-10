@@ -22,6 +22,7 @@ def enquiry_fields(body):
     if not mobile:
         raise ValueError("Enter a valid Indian mobile number")
     data["mobile"] = mobile
+    data["subject"] = " ".join(data["subject"].split()) or "General enquiry"
     if data["district"] and not data["state"]:
         raise ValueError("Select a state before entering a district")
     return data

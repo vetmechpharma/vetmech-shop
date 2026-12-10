@@ -45,3 +45,17 @@ def test_invalid_enquiry():
         enquiry_fields({"name": "Example", "mobile": "123", "message": "Hi"})
     with pytest.raises(ValueError):
         enquiry_fields({"name": "Example", "mobile": "9876543210", "message": ""})
+
+
+@pytest.mark.asyncio
+async def test_enquiry_email_escapes_visitor_html_and_normalizes_subject(client, database, monkeypatch):
+    from routers import cms
+    sent = []
+    async def fake_email(db, recipient, subject, body, **kwargs):
+        sent.append((subject, body))
+    monkeypatch.setattr(cms, "send_email", fake_email)
+    result = client.post("/api/enquiries", json={"name": "Example", "mobile": "9876543210",
+        "subject": "Hello\nWorld", "message": "<script>alert(1)</script>"})
+    assert result.status_code == 200
+    assert sent[0][0] == "New Enquiry: Hello World"
+    assert "&lt;script&gt;" in sent[0][1] and "<script>" not in sent[0][1]

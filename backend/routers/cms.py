@@ -7,6 +7,7 @@ from security import require_module, get_current_admin
 from helpers import new_id, now_iso, log_audit, send_email, send_whatsapp
 from routers.catalog import slugify, unique_slug
 from crm_enquiries import enquiry_fields, link_enquiry_contact
+from html import escape
 import httpx
 
 router = APIRouter(prefix="/api", tags=["cms"])
@@ -273,7 +274,8 @@ async def create_enquiry(body: dict = Body(...)):
     details = "\n".join([f"Name: {doc['name']}", f"Mobile: {doc['mobile']}",
                          f"Email: {doc['email']}", f"State: {doc['state']}",
                          f"District: {doc['district']}", f"Location: {doc['location']}", "", doc["message"]])
-    await send_email(db, "admin", f"New Enquiry: {doc['subject']}", details, kind="enquiry")
+    safe_html = '<div style="white-space:pre-wrap;font-family:Arial,sans-serif">' + escape(details) + '</div>'
+    await send_email(db, "admin", f"New Enquiry: {doc['subject']}", safe_html, kind="enquiry")
     doc.pop("_id", None)
     return {"submitted": True}
 

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { INDIAN_STATES } from "@/lib/constants";
@@ -10,6 +10,7 @@ const style = "mt-1 h-10 w-full rounded-md border border-input bg-white px-3 tex
 
 export default function StateDistrictFields({ state = "", district = "", onChange, idPrefix = "customer" }) {
   const [manual, setManual] = useState(false);
+  useEffect(() => { if (!state) setManual(false); }, [state]);
   const states = locationOptions(INDIAN_STATES, state);
   const options = districtsForState(districts, state, district);
   return <>
