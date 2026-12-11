@@ -134,3 +134,28 @@ async def save_template(body: Draft, admin=Depends(require_marketing)):
             raise HTTPException(400, "Unsupported previous attachment")
     await db.marketing_draft_templates.insert_one({**row, **({"attachment_bytes": data} if data is not None else {})})
     return row
+
+class ConsentRecord(BaseModel):
+    phone: str = Field(max_length=30)
+    opted_in: bool
+    evidence: str = Field(min_length=1, max_length=500)
+
+@router.put("/consent/{cid}")
+async def record_consent(cid: str, body: ConsentRecord, admin=Depends(require_marketing)):
+    from crm_contacts import phone_key, contact_phones
+    from routers.tickets import _crm_chat_contact, _crm_directory, _crm_accounts
+    number = phone_key(body.phone)
+    contact = await _crm_chat_contact(cid, admin)
+    if not number or number not in contact_phones(contact):
+        raise HTTPException(400, "Choose a valid number belonging to this contact")
+    if len([c for c in await _crm_directory(await _crm_accounts(), admin) if number in contact_phones(c)]) != 1:
+        raise HTTPException(409, "Shared number cannot be used for marketing")
+    if not body.evidence.strip():
+        raise HTTPException(400, "Document the actual permission or withdrawal")
+    record = {"phone": number, "contact_id": cid, "status": "opted_in" if body.opted_in else "opted_out",
+              "source": "admin_record", "evidence": body.evidence.strip(),
+              "updated_at": now_iso(), "actor": admin["id"]}
+    # One record per normalized number; revocation applies to all marketing accounts.
+    await db.marketing_consent.update_one({"_id": number}, {"$set": record}, upsert=True)
+    await db.marketing_consent_audit.insert_one(dict(record))
+    return record
