@@ -144,7 +144,7 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
     secret = str(settings.get("webhook_token") or "").strip()
     bridge = bool(request.headers.get("X-WPP-Bridge-Key"))
     if bridge:
-        from routers.wpp_bridge import authenticate, session_name
+        from routers.wpp_bridge import authenticate, session_name, reply_session
         authenticate(request)
     elif not secret or not hmac.compare_digest(secret, token or ""):
         raise HTTPException(401, "Configure a matching webhook secret")
@@ -212,10 +212,16 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
     provider_id = pick("message_id", "messageId")
     if not isinstance(provider_id, str):
         provider_id = next((layer["id"] for layer in reversed(layers) if isinstance(layer.get("id"), str)), "")
-    session = "wpp:" + session_name() if bridge else str(settings.get("session_id") or "")
+    sender_session = ""
+    if bridge:
+        sender_session = raw.get("sender_session") or session_name()
+        if sender_session not in {session_name(), reply_session()}:
+            raise HTTPException(403, "Unknown sender session")
+    session = "wpp:" + sender_session if bridge else str(settings.get("session_id") or "")
     mid = hashlib.sha256((session + ":" + number + ":" + provider_id).encode()).hexdigest() if provider_id else new_id()
     message = {"_id": mid, "id": mid, "contact_id": contact["id"], "phone": number,
                "direction": "incoming", "text": text, "media_pending": media,
+               "sender_session": sender_session,
                "provider_id": provider_id[:500], "status": "received",
                "unread": True, "created_at": now_iso()}
     try:
@@ -403,7 +409,17 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
     if len([row for row in await _crm_directory(await _crm_accounts(), admin)
             if number in contact_phones(row)]) != 1:
         raise HTTPException(409, "Mobile number is shared by multiple contacts")
-    from routers.wpp_bridge import enabled, requested
+    from routers.wpp_bridge import enabled, requested, session_name, reply_session, reply_connection, reply_allowed
+    sender = body.get("sender_session") or session_name()
+    reply_to = body.get("reply_to")
+    if not isinstance(sender, str) or sender not in {session_name(), reply_session()}:
+        raise HTTPException(400, "Invalid sender session")
+    secondary = sender != session_name()
+    if secondary:
+        if not isinstance(reply_to, str) or not await reply_allowed(cid, number, sender, reply_to):
+            raise HTTPException(403, "Select a recent incoming message from this account to reply")
+        if not (await reply_connection())["connected"]:
+            raise HTTPException(503, "Reply account not connected")
     if requested() and not enabled():
         raise HTTPException(503, "Windows connector configuration incomplete")
     if enabled():
@@ -412,14 +428,23 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
             raise HTTPException(400, "Sample recipient cannot receive live messages")
         message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
                    "text": text.strip(), "status": "queued", "engine": "wppconnect", "unread": False,
-                   "provider_id": "", "actor": admin.get("name", ""), "created_at": now_iso()}
+                   "provider_id": "", "actor": admin.get("name", ""), "created_at": now_iso(),
+                   "sender_session": sender}
+        record = dict(message)
+        if secondary:
+            message["reply_to"] = reply_to
+            record["reply_to"] = reply_to
+            # At most one queued reply per customer-initiated message.
+            record["_id"] = "reply:" + reply_to
         if attachment is not None:
             from wpp_attachment import parse_attachment
             metadata, data = parse_attachment(attachment)
             message["attachment"] = metadata
-            await db.crm_whatsapp_messages.insert_one({**message, "attachment_bytes": data})
-        else:
-            await db.crm_whatsapp_messages.insert_one(dict(message))
+            record.update({"attachment": metadata, "attachment_bytes": data})
+        try:
+            await db.crm_whatsapp_messages.insert_one(record)
+        except DuplicateKeyError:
+            raise HTTPException(409, "A reply to this message has already been queued")
         return message
     if attachment is not None:
         raise HTTPException(503, "Attachments require the Windows connector")
