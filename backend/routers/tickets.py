@@ -142,7 +142,11 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
     """Receive only known, active CRM contacts. Never store unknown sender payloads."""
     settings = await db.settings.find_one({"id": "whatsapp"}, {"_id": 0}) or {}
     secret = str(settings.get("webhook_token") or "").strip()
-    if not secret or not hmac.compare_digest(secret, token or ""):
+    bridge = bool(request.headers.get("X-WPP-Bridge-Key"))
+    if bridge:
+        from routers.wpp_bridge import authenticate, session_name, reply_session
+        authenticate(request)
+    elif not secret or not hmac.compare_digest(secret, token or ""):
         raise HTTPException(401, "Configure a matching webhook secret")
     try:
         raw = await request.json()
@@ -205,20 +209,31 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
                 for layer in layers)
     if not text and not media:
         return {"ok": True, "skipped": "unsupported-event"}
+    # Explicit opt-out is applied by normalized phone, across all marketing accounts.
+    if text.strip().casefold() in {"stop", "unsubscribe", "opt out", "opt-out"}:
+        await db.marketing_consent.update_one({"_id": number}, {"$set": {
+            "phone": number, "contact_id": contact["id"], "status": "opted_out",
+            "source": "incoming_whatsapp", "updated_at": now_iso()}}, upsert=True)
     provider_id = pick("message_id", "messageId")
     if not isinstance(provider_id, str):
         provider_id = next((layer["id"] for layer in reversed(layers) if isinstance(layer.get("id"), str)), "")
-    session = str(settings.get("session_id") or "")
+    sender_session = ""
+    if bridge:
+        sender_session = raw.get("sender_session") or session_name()
+        if sender_session not in {session_name(), reply_session()}:
+            raise HTTPException(403, "Unknown sender session")
+    session = "wpp:" + sender_session if bridge else str(settings.get("session_id") or "")
     mid = hashlib.sha256((session + ":" + number + ":" + provider_id).encode()).hexdigest() if provider_id else new_id()
     message = {"_id": mid, "id": mid, "contact_id": contact["id"], "phone": number,
                "direction": "incoming", "text": text, "media_pending": media,
+               "sender_session": sender_session,
                "provider_id": provider_id[:500], "status": "received",
                "unread": True, "created_at": now_iso()}
     try:
         await db.crm_whatsapp_messages.insert_one(message)
     except DuplicateKeyError:
-        return {"ok": True, "duplicate": True}
-    return {"ok": True, "received": True}
+        return {"ok": True, "duplicate": True, **({"message_id": mid} if bridge else {})}
+    return {"ok": True, "received": True, **({"message_id": mid} if bridge else {})}
 
 
 @router.get("/tickets/staff")
@@ -367,7 +382,7 @@ async def crm_whatsapp_unread(admin=Depends(require_tickets)):
 @router.get("/crm/customers/{cid}/whatsapp")
 async def crm_whatsapp_history(cid: str, limit: int = Query(100, ge=1, le=500), admin=Depends(require_tickets)):
     contact = await _crm_chat_contact(cid, admin)
-    items = await db.crm_whatsapp_messages.find({"contact_id": cid}, {"_id": 0}).sort(
+    items = await db.crm_whatsapp_messages.find({"contact_id": cid}, {"_id": 0, "attachment_bytes": 0, "lease": 0}).sort(
         [("created_at", -1), ("id", -1)]).limit(limit).to_list(limit)
     total = await db.crm_whatsapp_messages.count_documents({"contact_id": cid})
     return {"items": list(reversed(items)), "total": total, "phones": sorted(contact_phones(contact)),
@@ -389,15 +404,61 @@ async def crm_whatsapp_read(cid: str, body: dict = Body(...), admin=Depends(requ
 @router.post("/crm/customers/{cid}/whatsapp")
 async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(require_tickets)):
     contact = await _crm_chat_contact(cid, admin)
-    text = body.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
-        raise HTTPException(400, "Enter a message of 1–4000 characters")
+    text = body.get("text", "")
+    attachment = body.get("attachment")
+    if not isinstance(text, str) or len(text) > 4000 or (not text.strip() and attachment is None):
+        raise HTTPException(400, "Enter a message or select an attachment")
     number = phone_key(body.get("phone") or contact.get("phone"))
     if not number or number not in contact_phones(contact):
         raise HTTPException(400, "Select an existing contact mobile number")
     if len([row for row in await _crm_directory(await _crm_accounts(), admin)
             if number in contact_phones(row)]) != 1:
         raise HTTPException(409, "Mobile number is shared by multiple contacts")
+    from routers.wpp_bridge import enabled, requested, session_name, reply_session, reply_connection, reply_allowed
+    sender = body.get("sender_session") or session_name()
+    reply_to = body.get("reply_to")
+    if not isinstance(sender, str) or sender not in {session_name(), reply_session()}:
+        raise HTTPException(400, "Invalid sender session")
+    secondary = sender != session_name()
+    if secondary:
+        if not isinstance(reply_to, str) or not await reply_allowed(cid, number, sender, reply_to):
+            raise HTTPException(403, "Select a recent incoming message from this account to reply")
+        if not (await reply_connection())["connected"]:
+            raise HTTPException(503, "Reply account not connected")
+    marketing = body.get("marketing") is True
+    if marketing:
+        if secondary or not enabled() or admin.get("role") != "super_admin":
+            raise HTTPException(403, "Marketing requires the configured CRM account and Super Admin")
+        if not await db.marketing_consent.find_one({"_id": number, "contact_id": cid, "status": "opted_in"}, {"_id": 1}):
+            raise HTTPException(403, "No current marketing permission for this number")
+    if requested() and not enabled():
+        raise HTTPException(503, "Windows connector configuration incomplete")
+    if enabled():
+        from envelope_samples import SAMPLE_MOBILE
+        if number == SAMPLE_MOBILE:
+            raise HTTPException(400, "Sample recipient cannot receive live messages")
+        message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
+                   "text": text.strip(), "status": "queued", "engine": "wppconnect", "unread": False,
+                   "provider_id": "", "actor": admin.get("name", ""), "created_at": now_iso(),
+                   "sender_session": sender, "marketing": marketing}
+        record = dict(message)
+        if secondary:
+            message["reply_to"] = reply_to
+            record["reply_to"] = reply_to
+            # At most one queued reply per customer-initiated message.
+            record["_id"] = "reply:" + reply_to
+        if attachment is not None:
+            from wpp_attachment import parse_attachment
+            metadata, data = parse_attachment(attachment)
+            message["attachment"] = metadata
+            record.update({"attachment": metadata, "attachment_bytes": data})
+        try:
+            await db.crm_whatsapp_messages.insert_one(record)
+        except DuplicateKeyError:
+            raise HTTPException(409, "A reply to this message has already been queued")
+        return message
+    if attachment is not None:
+        raise HTTPException(503, "Attachments require the Windows connector")
     # The existing gateway text sender logs its result; do not label simulated messages as sent.
     result = await send_whatsapp(db, number, text.strip(), kind="crm_chat")
     message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
@@ -418,7 +479,9 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
                    contact_max: Optional[int] = Query(None, ge=0),
-                   page: int = 1, limit: int = 50, admin=Depends(require_tickets)):
+                   page: int = 1, limit: int = 50, marketing_audience: bool = False, admin=Depends(require_tickets)):
+    if marketing_audience and admin.get("role") != "super_admin":
+        raise HTTPException(403, "Marketing audience requires Super Admin")
     today = crm_today()
     as_of = as_of or today
     can_customer = permitted(admin, "customers")
@@ -492,6 +555,31 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     priority = {"today": 0, "overdue": 1, "upcoming": 2, "none": 3}
     rows.sort(key=lambda c: (priority[c["followup_status"]],
                              c.get("next_followup_date") or "9999-12-31"))
+    audience = None
+    if marketing_audience:
+        phone_counts = Counter(p for c in raw_rows for p in contact_phones(c))
+        consent_by_phone = {d["phone"]: d async for d in db.marketing_consent.find({}, {"_id": 0})}
+        audience = {"eligible": 0, "missing_consent": 0, "blocked": 0, "invalid_or_shared": 0}
+        for c in rows:
+            phones = sorted(contact_phones(c))
+            valid = [p for p in phones if phone_counts[p] == 1]
+            permitted_phones = [p for p in valid if consent_by_phone.get(p, {}).get("status") == "opted_in"
+                                and consent_by_phone[p].get("contact_id") == c["id"]]
+            if c.get("crm_state") != "active" or outreach_blocked(c, suppression):
+                reason = "blocked"
+            elif not valid:
+                reason = "invalid_or_shared"
+            elif permitted_phones:
+                reason = "eligible"
+            else:
+                reason = "missing_consent"
+            audience[reason] += 1
+            c["marketing_eligibility"] = reason
+            c["marketing_phone"] = (phone_key(c.get("phone")) if phone_key(c.get("phone")) in permitted_phones
+                                    else permitted_phones[0] if permitted_phones else "") if reason == "eligible" else ""
+            c["marketing_valid_phones"] = valid if reason != "blocked" else []
+            c["marketing_consent"] = [{"phone": p, "status": consent_by_phone.get(p, {}).get("status", "unknown")
+                if consent_by_phone.get(p, {}).get("contact_id") == c["id"] else "unknown"} for p in valid]
     total = len(rows)
     items = rows[(page - 1) * limit:page * limit]
     for c in items:
@@ -501,7 +589,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     return {"items": items, "total": total, "page": page, "limit": limit,
             "pages": (total + limit - 1) // limit, "counts": counts,
             "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders},
-            "order_statuses": sorted(order_statuses)}
+            "order_statuses": sorted(order_statuses), "marketing_audience": audience}
 
 
 @router.get("/crm/customers/locations")
