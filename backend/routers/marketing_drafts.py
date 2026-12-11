@@ -15,11 +15,30 @@ async def require_marketing(admin=Depends(get_current_admin)):
     return admin
 
 @router.get("/products")
-async def products(q: str = Query("", max_length=100), admin=Depends(require_marketing)):
+async def products(q: str = Query("", max_length=100), page: int = Query(1, ge=1, le=10000),
+                   admin=Depends(require_marketing)):
     query = {"active": True, "deleted_at": {"$exists": False}}
-    if q.strip():
-        query["name"] = {"$regex": re.escape(q.strip()), "$options": "i"}
-    return {"items": await db.products.find(query, {"_id": 0, "id": 1, "name": 1}).sort("name", 1).limit(50).to_list(50)}
+    # Match catalogue name, brand, generic/composition, codes and SKU. Treat
+    # spaces, hyphens and slashes as word separators (e.g. BACTAVEX-200).
+    terms = re.findall(r"[^\W_]+", q, flags=re.UNICODE)[:12]
+    fields = ("name", "brand_name", "product_code", "sku", "composition", "slug", "variants.sku")
+    if terms:
+        query["$and"] = [{"$or": [{field: {"$regex": re.escape(term), "$options": "i"}}
+                                 for field in fields]} for term in terms]
+    from db import paginate
+    return await paginate(db.products, query, page, 30, sort_field="name", sort_dir=1,
+                          projection={"id": 1, "name": 1, "brand_name": 1, "product_code": 1})
+
+@router.get("/sessions")
+async def sessions(admin=Depends(require_marketing)):
+    # Report the actual configured connector, not guessed or unapproved accounts.
+    from routers import wpp_bridge
+    state = await wpp_bridge.status(admin=admin)
+    if not state.get("configured") or not state.get("session"):
+        return {"items": []}
+    return {"items": [{"id": state["session"], "name": state["session"],
+                       "provider": "WPPConnect", "connected": state["connected"],
+                       "online": state["online"]}]}
 
 @router.get("/products/{pid}")
 async def product(pid: str, admin=Depends(require_marketing)):
@@ -41,6 +60,7 @@ async def product(pid: str, admin=Depends(require_marketing)):
 class Draft(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1, max_length=4000)
+    session: str = Field(default="", max_length=80)
 
 @router.get("/templates")
 async def templates(admin=Depends(require_marketing)):
@@ -50,7 +70,11 @@ async def templates(admin=Depends(require_marketing)):
 async def save_template(body: Draft, admin=Depends(require_marketing)):
     if not body.name.strip() or not body.text.strip():
         raise HTTPException(400, "Template name and message are required")
+    from routers import wpp_bridge
+    if body.session and (not wpp_bridge.enabled() or body.session != wpp_bridge.session_name()):
+        raise HTTPException(400, "Selected session is not configured")
     row = {"id": new_id(), "name": body.name.strip(), "text": body.text.strip(),
+           "session": body.session,
            "updated_at": now_iso(), "created_by": admin["id"]}
     await db.marketing_draft_templates.insert_one(dict(row))
     return row
