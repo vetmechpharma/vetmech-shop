@@ -55,6 +55,12 @@ async def sessions(admin=Depends(require_marketing)):
     items[configured] = {"id": configured, "name": configured, "provider": "WPPConnect",
         "connected": state["connected"], "online": state["online"], "configured": True,
         "status": "CONNECTED" if state["connected"] else "UNKNOWN"}
+    reply = state.get("reply") or {}
+    if reply.get("session"):
+        secondary = reply["session"]
+        items[secondary] = {"id": secondary, "name": secondary, "provider": "WPPConnect",
+            "connected": reply["connected"], "online": reply["online"], "configured": False,
+            "reply_only": True, "status": "CONNECTED" if reply["connected"] else "UNKNOWN"}
     return {"items": sorted(items.values(), key=lambda x: (not x["configured"], x["name"])),
             "inventory_fresh": fresh}
 
