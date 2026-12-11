@@ -11,7 +11,7 @@ const rupees=v=>v==null?"Not set":"₹"+v;
 const offerText=o=>o.type==="free_qty"?[o.buy+" + "+o.free,o.max?"max "+o.max:""].filter(Boolean).join(" · "):["₹"+o.special_price,o.min?"min "+o.min:"",o.max?"max "+o.max:""].filter(Boolean).join(" · ");
 
 // Render only React text nodes, never raw HTML from templates or product data.
-function WhatsAppPreview({text}){
+function WhatsAppPreview({text,attachment,previewUrl}){
   const format=line=>line.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|\x60\x60\x60[^\n]+?\x60\x60\x60)/g).map((part,i)=>{
     if(part.startsWith("*")&&part.endsWith("*")&&part.length>2)return <strong key={i}>{part.slice(1,-1)}</strong>;
     if(part.startsWith("_")&&part.endsWith("_")&&part.length>2)return <em key={i}>{part.slice(1,-1)}</em>;
@@ -21,7 +21,10 @@ function WhatsAppPreview({text}){
   });
   return <div className="rounded-lg overflow-hidden border bg-[#efeae2]">
     <div className="bg-[#075e54] text-white px-3 py-2 font-semibold text-sm">WhatsApp preview</div>
-    <div className="p-3"><div className="ml-auto max-w-full w-fit rounded-lg shadow-sm bg-[#dcf8c6] p-3 text-sm text-slate-900 break-words whitespace-pre-wrap">{text?text.split("\n").map((line,i)=><React.Fragment key={i}>{i>0&&"\n"}{format(line)}</React.Fragment>):<span className="text-slate-500">Your message preview appears here</span>}</div></div>
+    <div className="p-3"><div className="ml-auto max-w-full w-fit rounded-lg shadow-sm bg-[#dcf8c6] p-3 text-sm text-slate-900 break-words whitespace-pre-wrap">{attachment&&<div className="mb-2 overflow-hidden rounded-md border border-emerald-200 bg-white">
+      {attachment.mime.startsWith("image/")&&previewUrl?<img src={previewUrl} alt={attachment.name} className="max-h-72 w-full object-contain"/>:<div className="flex items-center gap-2 p-3 text-sm"><span className="rounded bg-red-100 text-red-700 px-2 py-1 text-xs font-bold">{attachment.mime==="application/pdf"?"PDF":"IMAGE"}</span><span className="break-all">{attachment.name}</span></div>}
+      <p className="px-2 py-1 text-xs text-slate-500 break-all">{attachment.name} · {Math.ceil(attachment.size/1024)} KB</p>
+    </div>}{text?text.split("\n").map((line,i)=><React.Fragment key={i}>{i>0&&"\n"}{format(line)}</React.Fragment>):!attachment&&<span className="text-slate-500">Your message preview appears here</span>}</div></div>
   </div>;
 }
 
@@ -37,6 +40,25 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
   const [chosen,setChosen]=useState([]);
   const [name,setName]=useState("");
   const [text,setText]=useState("");
+  const [file,setFile]=useState(null);
+  const [savedMedia,setSavedMedia]=useState(null);
+  const [previewUrl,setPreviewUrl]=useState("");
+  const [mediaError,setMediaError]=useState("");
+  const picker=useRef(null);
+  const attachment=file?{name:file.name,mime:file.type,size:file.size}:savedMedia?.attachment;
+  useEffect(()=>{
+    let active=true,url="";setPreviewUrl("");setMediaError("");
+    if(file&&file.type.startsWith("image/")){url=URL.createObjectURL(file);setPreviewUrl(url);}
+    else if(!file&&savedMedia?.attachment?.mime?.startsWith("image/")){
+      api.get(base+"/templates/"+encodeURIComponent(savedMedia.id)+"/attachment",{responseType:"blob"}).then(r=>{
+        if(!active)return;url=URL.createObjectURL(new Blob([r.data],{type:savedMedia.attachment.mime}));setPreviewUrl(url);
+      }).catch(()=>{if(active)setMediaError("Unable to load the saved image preview. You can retry by selecting the template again.");});
+    }
+    return ()=>{active=false;if(url)URL.revokeObjectURL(url);};
+  },[file,savedMedia]);
+  async function downloadMedia(){
+    try{const data=file||(await api.get(base+"/templates/"+encodeURIComponent(savedMedia.id)+"/attachment",{responseType:"blob"})).data;const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download=attachment.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){toast.error(apiError(e));}
+  }
   const [size,setSize]=useState(30);
   const [include,setInclude]=useState({description:true,mrp:true,rate:false,offers:true,link:true});
   const templates=useQuery({queryKey:["marketing-drafts"],queryFn:async()=>(await api.get(base+"/templates")).data,retry:false});
@@ -53,7 +75,12 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
     setText(next);requestAnimationFrame(()=>{el.focus();el.setSelectionRange(start+mark.length,start+mark.length+content.length);});
   }
   const product=useQuery({queryKey:["marketing-product",pid],queryFn:async()=>(await api.get(base+"/products/"+encodeURIComponent(pid))).data,enabled:!!pid,retry:false});
-  const save=useMutation({mutationFn:async()=>api.post(base+"/templates",{name:name.trim(),text:text.trim(),session:selectedSession?.id||""}),onSuccess:()=>{qc.invalidateQueries({queryKey:["marketing-drafts"]});toast.success("Template saved");},onError:e=>toast.error(apiError(e))});
+  const save=useMutation({mutationFn:async()=>{
+    const payload={name:name.trim(),text:text.trim(),session:selectedSession?.id||""};
+    if(file){const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});payload.attachment={name:file.name,mime:file.type,base64};}
+    else if(savedMedia)payload.attachment_source_id=savedMedia.id;
+    return (await api.post(base+"/templates",payload)).data;
+  },onSuccess:()=>{qc.invalidateQueries({queryKey:["marketing-drafts"]});toast.success("Template saved");},onError:e=>toast.error(apiError(e))});
   const selected=product.data?.variants?.filter(v=>chosen.includes(v.id))||[];
   function generate(){
     const p=product.data;if(!p)return;
@@ -84,8 +111,8 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
       <div className="rounded-lg border p-3 space-y-2"><h3 className="font-bold text-sm">WhatsApp sessions</h3><p className="text-xs text-slate-500">All Windows sessions are shown. Only the configured CRM session can be selected as a draft reference; other sessions are monitored only.</p>{sessions.isError?<p className="text-red-700 text-xs">{apiError(sessions.error)} <button className="underline" onClick={()=>sessions.refetch()}>Retry</button></p>:sessions.isLoading?<p className="text-xs">Checking sessions…</p>:!availableSessions.length?<p className="text-xs text-amber-700">No configured WhatsApp session available.</p>:<><select aria-label="Select WhatsApp session" className="border rounded p-2 w-full" value={session} onChange={e=>setSession(e.target.value)}><option value="">Select session…</option>{availableSessions.map(v=><option key={v.id} value={v.id} disabled={!v.configured}>{v.name} · {v.connected?"Connected":v.online?"Not linked":"Status unavailable"}{v.configured?" · CRM":" · Monitor only"}</option>)}</select>{availableSessions.map(v=><div key={v.id} className="flex justify-between gap-2 text-xs"><span>{v.name} · {v.provider} · {v.configured?"CRM":"Monitor only"}</span><span className={v.connected?"text-green-700":"text-amber-700"}>{v.connected?"Connected":v.status&&v.status!=="UNKNOWN"?v.status:v.online?"Not linked":"Status unavailable"}</span></div>)}</>}</div>
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="space-y-3"><h3 className="font-bold">1. Choose content</h3>
-          <label className="text-sm block">Saved templates<select className="w-full border rounded p-2 mt-1" value="" onChange={e=>{const t=templates.data?.items.find(x=>x.id===e.target.value);if(t){setName(t.name);setText(t.text);setSession(t.session||"");}}}><option value="">Load previous template…</option>{(templates.data?.items||[]).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-          <Button variant="outline" size="sm" onClick={()=>{setText("");setName("");setPid("");setChosen([]);}}>New blank template</Button>
+          <label className="text-sm block">Saved templates<select className="w-full border rounded p-2 mt-1" value="" onChange={e=>{const t=templates.data?.items.find(x=>x.id===e.target.value);if(t){setName(t.name);setText(t.text);setSession(t.session||"");setFile(null);setSavedMedia(t.attachment?{id:t.id,attachment:t.attachment}:null);}}}><option value="">Load previous template…</option>{(templates.data?.items||[]).map(t=><option key={t.id} value={t.id}>{t.name}{t.attachment?" · Attachment":""}</option>)}</select></label>
+          <Button variant="outline" size="sm" onClick={()=>{setText("");setName("");setPid("");setChosen([]);setFile(null);setSavedMedia(null);}}>New blank template</Button>
           <label className="block text-sm font-medium">Search products<Input value={q} maxLength={100} onChange={e=>setQ(e.target.value)} placeholder="Product name, composition, brand or code"/></label>
           <div className="border rounded-lg overflow-hidden">
             {products.isError?<div className="p-3 text-red-700 text-xs">{apiError(products.error)} <button type="button" className="underline" onClick={()=>products.refetch()}>Retry</button></div>:products.isFetching||q.trim()!==search?<p className="text-xs text-slate-500 p-3">Searching products…</p>:!products.data?.items?.length?<p className="text-xs p-3 text-slate-500">No matching active products. Try a different keyword.</p>:<><div className="text-xs px-3 py-2 bg-slate-50 text-slate-600">{products.data.total} matching products</div><div className="max-h-56 overflow-y-auto divide-y">{products.data.items.map(p=><button type="button" key={p.id} onClick={()=>{setPid(p.id);setChosen([]);}} className={"block w-full text-left px-3 py-2 hover:bg-red-50 "+(p.id===pid?"bg-red-50 font-semibold text-red-800":"text-slate-800")}><span className="block text-sm">{p.name}</span><span className="block text-xs text-slate-500">{[p.brand_name,p.product_code].filter(Boolean).join(" · ")}</span></button>)}</div><div className="flex items-center justify-between p-2 border-t"><Button size="sm" variant="outline" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</Button><span className="text-xs">Page {page} / {products.data.pages||1}</span><Button size="sm" variant="outline" disabled={page>=(products.data.pages||1)} onClick={()=>setPage(p=>p+1)}>Next</Button></div></>}
@@ -112,9 +139,15 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
             </div>
             <Textarea ref={editor} className="border-0 rounded-none" aria-label="Marketing message" rows={10} maxLength={4000} value={text} onChange={e=>setText(e.target.value)} placeholder="Write a new message or generate product content"/>
           </div>
-          <WhatsAppPreview text={text}/>
+          <div className="border rounded-lg p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap"><h4 className="font-bold text-sm">Image / PDF attachment</h4><Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={()=>picker.current?.click()}>{attachment?"Replace file":"Attach image / PDF"}</Button></div>
+            <input ref={picker} type="file" hidden accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf" onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(!f)return;if(!["image/jpeg","image/png","image/webp","application/pdf"].includes(f.type)){toast.error("Select a JPG, PNG, WebP or PDF file");return;}if(!f.size||f.size>5*1024*1024){toast.error("Select a non-empty file up to 5 MB");return;}setFile(f);setSavedMedia(null);}}/>
+            {attachment?<div className="bg-slate-50 rounded p-2"><p className="text-sm font-semibold break-all">{attachment.name}</p><p className="text-xs text-slate-500">{Math.ceil(attachment.size/1024)} KB · {savedMedia?"Saved template file":"New attachment"}</p><div className="flex gap-2 mt-2"><Button type="button" variant="outline" size="sm" onClick={downloadMedia}>Download</Button><Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={()=>{setFile(null);setSavedMedia(null);}}>Remove</Button></div></div>:<p className="text-xs text-slate-500">Upload a product image, promotional poster, visual aid or PDF price list. One attachment, maximum 5 MB.</p>}
+            {mediaError&&<p className="text-xs text-red-700">{mediaError}</p>}
+          </div>
+          <WhatsAppPreview text={text} attachment={attachment} previewUrl={previewUrl}/>
           <p className="text-xs text-slate-500">{text.length}/4000 · Review product claims and prices. Use only with opted-in, eligible customers.</p>
-          <div className="flex flex-wrap gap-2"><Button className="bg-red-700 text-white hover:bg-red-800" disabled={!name.trim()||!text.trim()||save.isPending} onClick={()=>save.mutate()}>Save new template</Button><Button variant="outline" disabled={!text.trim()} onClick={()=>navigator.clipboard.writeText(text).then(()=>toast.success("Draft copied")).catch(()=>toast.error("Clipboard unavailable"))}>Copy draft</Button></div>
+          <div className="flex flex-wrap gap-2"><Button className="bg-red-700 text-white hover:bg-red-800" disabled={!name.trim()||(!text.trim()&&!attachment)||save.isPending} onClick={()=>save.mutate()}>Save new template</Button><Button variant="outline" disabled={!text.trim()} onClick={()=>navigator.clipboard.writeText(text).then(()=>toast.success("Draft copied")).catch(()=>toast.error("Clipboard unavailable"))}>Copy draft</Button></div>
         </div>
       </div>
     </>}
