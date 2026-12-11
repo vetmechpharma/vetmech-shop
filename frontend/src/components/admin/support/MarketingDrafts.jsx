@@ -28,12 +28,13 @@ function WhatsAppPreview({text,attachment,previewUrl}){
   </div>;
 }
 
-export default function MarketingDrafts({total,filters,loading,onClose}){
+export default function MarketingDrafts({total,filters,loading,onClose,contacts=[],onReviewSend}){
   const qc=useQueryClient();
   const [q,setQ]=useState("");
   const [search,setSearch]=useState("");
   const [page,setPage]=useState(1);
   const [session,setSession]=useState("");
+  const [recipientId,setRecipientId]=useState("");
   const editor=useRef(null);
   useEffect(()=>{const timer=setTimeout(()=>{setSearch(q.trim());setPage(1);},250);return ()=>clearTimeout(timer);},[q]);
   const [pid,setPid]=useState("");
@@ -66,6 +67,13 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
   const products=useQuery({queryKey:["marketing-product-search",search,page],queryFn:async()=>(await api.get(base+"/products",{params:{q:search,page}})).data,retry:false});
   const availableSessions=sessions.data?.items||[];
   const selectedSession=availableSessions.find(v=>v.id===session&&v.configured);
+  const recipient=filters.crmState==="active"&&!loading?contacts.find(c=>c.id===recipientId&&!c.do_not_contact):null;
+  const review=useMutation({mutationFn:async()=>{
+    if(!recipient||!selectedSession?.connected||(!text.trim()&&!attachment))throw Error("Select one active recipient and a connected CRM session");
+    let media=file;
+    if(!media&&savedMedia){const r=await api.get(base+"/templates/"+encodeURIComponent(savedMedia.id)+"/attachment",{responseType:"blob"});media=new File([r.data],savedMedia.attachment.name,{type:savedMedia.attachment.mime});}
+    return {contact:recipient,draft:{text:text.trim(),file:media||null,session:selectedSession.id}};
+  },onSuccess:result=>onReviewSend?.(result.contact,result.draft),onError:e=>toast.error(apiError(e))});
   function insertFormat(mark,placeholder,after=mark){
     const el=editor.current;if(!el)return;
     const start=el.selectionStart??text.length,end=el.selectionEnd??start;
@@ -100,7 +108,7 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
   const count=filters.crmState==="active"&&!loading?Number(total)||0:0;
   const batches=Math.ceil(count/size);
   return <section className="border rounded-xl bg-white p-4 space-y-4">
-    <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-red-800">WhatsApp Marketing</h2><p className="text-xs text-slate-500">Draft planner · reuse CRM filters above · no automatic sending</p></div><Button variant="outline" onClick={onClose}>Close</Button></div>
+    <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-red-800">WhatsApp Marketing</h2><p className="text-xs text-slate-500">Template editor · individual CRM conversations</p></div><Button variant="outline" onClick={onClose}>Close</Button></div>
     {templates.isError?<p className="text-red-700 text-sm">{apiError(templates.error)}</p>:templates.isLoading?<p>Loading marketing workspace…</p>:<>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Filtered active contacts</p><p className="text-2xl font-bold">{loading?"—":count}</p></div>
@@ -147,6 +155,14 @@ export default function MarketingDrafts({total,filters,loading,onClose}){
           </div>
           <WhatsAppPreview text={text} attachment={attachment} previewUrl={previewUrl}/>
           <p className="text-xs text-slate-500">{text.length}/4000 · Review product claims and prices. Use only with opted-in, eligible customers.</p>
+          <div className="border rounded-lg p-3 space-y-2">
+            <h4 className="font-bold text-sm">Send to one CRM contact</h4>
+            <p className="text-xs text-slate-500">Choose an individual from the current filtered CRM page. Review the actual phone number and confirm consent in the chat before sending.</p>
+            <select aria-label="Choose one recipient" className="border rounded p-2 w-full text-sm" value={recipient?.id||""} disabled={loading||filters.crmState!=="active"||review.isPending} onChange={e=>setRecipientId(e.target.value)}><option value="">Select contact…</option>{filters.crmState==="active"&&!loading&&contacts.filter(c=>!c.do_not_contact&&(c.phone||c.alt_phone)).map(c=><option key={c.id} value={c.id}>{c.contact_name||c.name||"Contact"} · {c.phone||c.alt_phone}</option>)}</select>
+            <Button type="button" className="w-full bg-emerald-700 text-white hover:bg-emerald-800" disabled={!recipient||!selectedSession?.connected||(!text.trim()&&!attachment)||review.isPending||save.isPending} onClick={()=>review.mutate()}>{review.isPending?"Preparing chat…":"Review & Send"}</Button>
+            {!selectedSession?.connected&&<p className="text-xs text-amber-700">Select a connected CRM session above.</p>}
+            <p className="text-xs text-slate-500">This opens one CRM chat with your message and attachment. It does not send to a list or group.</p>
+          </div>
           <div className="flex flex-wrap gap-2"><Button className="bg-red-700 text-white hover:bg-red-800" disabled={!name.trim()||(!text.trim()&&!attachment)||save.isPending} onClick={()=>save.mutate()}>Save new template</Button><Button variant="outline" disabled={!text.trim()} onClick={()=>navigator.clipboard.writeText(text).then(()=>toast.success("Draft copied")).catch(()=>toast.error("Clipboard unavailable"))}>Copy draft</Button></div>
         </div>
       </div>
