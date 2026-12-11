@@ -1,4 +1,5 @@
 import "./crm-contacts.css";
+import MarketingDrafts from "@/components/admin/support/MarketingDrafts";
 import CrmWhatsAppChat, { CrmWhatsAppUnread } from "@/components/admin/support/CrmWhatsAppChat";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
@@ -239,6 +240,7 @@ function FollowupDialog({ contact, onClose }) {
   </Dialog>;
 }
 export default function CrmCustomers() {
+  const [marketingOpen,setMarketingOpen]=useState(false);
   const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", crmState:"active", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
@@ -285,7 +287,7 @@ export default function CrmCustomers() {
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
       <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
-      <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
+      <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setMarketingOpen(v=>!v)}><MessageCircle className="w-4 h-4 mr-2"/>WhatsApp Marketing</Button><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
     </div>
     <CrmWhatsAppUnread onOpen={setChatContact}/>
     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
@@ -314,6 +316,7 @@ export default function CrmCustomers() {
       </div>
       <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Status, Prefix and Name stay fixed while you scroll horizontally.</p>
     </div>
+    {marketingOpen&&<MarketingDrafts total={data?.total} filters={f} loading={isFetching||isLoading||isError} onClose={()=>setMarketingOpen(false)}/>}
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
       <Table className="crm-directory-table text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i<3?"crm-pinned crm-pinned-"+i:"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
         {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.do_not_contact?"crm-row-blocked bg-red-100 text-red-900":c.followup_status==="today"?"crm-row-today bg-red-50":c.followup_status==="overdue"?"crm-row-overdue bg-amber-50":""}>
