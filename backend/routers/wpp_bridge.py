@@ -2,6 +2,7 @@
 import base64
 import hmac
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -53,6 +54,26 @@ async def status(admin=Depends(require_module("tickets"))):
     return {"enabled": requested(), "configured": enabled(), "online": enabled() and online,
             "connected": enabled() and online and state.get("connected") is True,
             "session": session_name() if enabled() else None}
+
+class SessionInventoryItem(BaseModel):
+    session: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    status: str = Field(max_length=40)
+
+class SessionInventory(BaseModel):
+    session: str = Field(max_length=80)
+    items: list[SessionInventoryItem] = Field(max_length=50)
+
+@router.post("/integrations/wpp/session-inventory", dependencies=[Depends(authenticate)])
+async def record_session_inventory(body: SessionInventory):
+    if body.session != session_name():
+        raise HTTPException(403, "Wrong connector session")
+    # Metadata only: never receive or store tokens, QR codes or phone numbers.
+    items = {item.session: {"id": item.session, "name": item.session,
+                            "status": item.status.upper() if re.fullmatch(r"[A-Za-z0-9_-]+", item.status) else "UNKNOWN"}
+             for item in body.items}
+    await db.settings.update_one({"id": "wpp_session_inventory"},
+        {"$set": {"at": now().isoformat(), "items": list(items.values()), "source_session": body.session}}, upsert=True)
+    return {"ok": True}
 
 @router.post("/integrations/wpp/claim", dependencies=[Depends(authenticate)])
 async def claim(body: Poll):
