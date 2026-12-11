@@ -132,6 +132,10 @@ async def claim(body: Poll):
     if len(matches) != 1 or matches[0]["id"] != job["contact_id"] or outreach_blocked(matches[0], await crm_suppression(db)):
         await messages.update_one({"id": job["id"], "lease": lease}, {"$set": {"status": "cancelled"}})
         return {"job": None}
+    if job.get("marketing") and not await db.marketing_consent.find_one(
+        {"_id": job["phone"], "contact_id": job["contact_id"], "status": "opted_in"}, {"_id": 1}):
+        await messages.update_one({"id": job["id"], "lease": lease}, {"$set": {"status": "cancelled"}})
+        return {"job": None}
     if secondary and not await reply_allowed(job["contact_id"], job["phone"], body.session, job.get("reply_to")):
         await messages.update_one({"id": job["id"], "lease": lease}, {"$set": {"status": "cancelled"}})
         return {"job": None}
