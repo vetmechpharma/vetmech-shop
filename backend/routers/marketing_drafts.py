@@ -31,14 +31,30 @@ async def products(q: str = Query("", max_length=100), page: int = Query(1, ge=1
 
 @router.get("/sessions")
 async def sessions(admin=Depends(require_marketing)):
-    # Report the actual configured connector, not guessed or unapproved accounts.
+    from datetime import datetime
     from routers import wpp_bridge
     state = await wpp_bridge.status(admin=admin)
     if not state.get("configured") or not state.get("session"):
         return {"items": []}
-    return {"items": [{"id": state["session"], "name": state["session"],
-                       "provider": "WPPConnect", "connected": state["connected"],
-                       "online": state["online"]}]}
+    configured = state["session"]
+    inventory = await db.settings.find_one({"id": "wpp_session_inventory"}, {"_id": 0}) or {}
+    fresh = False
+    try:
+        age = (wpp_bridge.now() - datetime.fromisoformat(inventory["at"])).total_seconds()
+        fresh = inventory.get("source_session") == configured and 0 <= age < 60
+    except (KeyError, ValueError, TypeError):
+        pass
+    items = {}
+    if inventory.get("source_session") == configured:
+        for item in inventory.get("items", []):
+            items[item["id"]] = {"id": item["id"], "name": item["name"], "provider": "WPPConnect",
+                "connected": fresh and item["status"] == "CONNECTED", "online": fresh,
+                "status": item["status"] if fresh else "UNKNOWN", "configured": False}
+    items[configured] = {"id": configured, "name": configured, "provider": "WPPConnect",
+        "connected": state["connected"], "online": state["online"], "configured": True,
+        "status": "CONNECTED" if state["connected"] else "UNKNOWN"}
+    return {"items": sorted(items.values(), key=lambda x: (not x["configured"], x["name"])),
+            "inventory_fresh": fresh}
 
 @router.get("/products/{pid}")
 async def product(pid: str, admin=Depends(require_marketing)):
