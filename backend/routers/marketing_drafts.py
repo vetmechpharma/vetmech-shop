@@ -2,6 +2,8 @@
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from fastapi.responses import Response
+from wpp_attachment import parse_attachment
 from db import db
 from security import get_current_admin
 from helpers import new_id, now_iso, applicable_schemes
@@ -73,24 +75,56 @@ async def product(pid: str, admin=Depends(require_marketing)):
     return {"id": pid, "name": p["name"], "short_description": p.get("short_description", ""),
             "slug": p.get("slug", ""), "variants": variants}
 
+class DraftMedia(BaseModel):
+    name: str = Field(max_length=255)
+    mime: str = Field(max_length=100)
+    base64: str = Field(max_length=6990508)
+
 class Draft(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(default="", max_length=4000)
     session: str = Field(default="", max_length=80)
+    attachment: DraftMedia | None = None
+    attachment_source_id: str = Field(default="", max_length=100)
 
 @router.get("/templates")
 async def templates(admin=Depends(require_marketing)):
-    return {"items": await db.marketing_draft_templates.find({}, {"_id": 0}).sort("updated_at", -1).limit(200).to_list(200)}
+    return {"items": await db.marketing_draft_templates.find({}, {"_id": 0, "attachment_bytes": 0}).sort("updated_at", -1).limit(200).to_list(200)}
+
+@router.get("/templates/{tid}/attachment")
+async def template_attachment(tid: str, admin=Depends(require_marketing)):
+    row = await db.marketing_draft_templates.find_one({"id": tid, "attachment_bytes": {"$exists": True}},
+        {"_id": 0, "attachment": 1, "attachment_bytes": 1})
+    if not row or not row.get("attachment"):
+        raise HTTPException(404, "Template attachment not found")
+    return Response(bytes(row["attachment_bytes"]), media_type="application/octet-stream", headers={
+        "Content-Disposition": 'attachment; filename="' + row["attachment"]["name"] + '"',
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 @router.post("/templates")
 async def save_template(body: Draft, admin=Depends(require_marketing)):
-    if not body.name.strip() or not body.text.strip():
-        raise HTTPException(400, "Template name and message are required")
+    if not body.name.strip() or not (body.text.strip() or body.attachment or body.attachment_source_id):
+        raise HTTPException(400, "Template name and message or attachment are required")
+    if body.attachment and body.attachment_source_id:
+        raise HTTPException(400, "Select only one attachment")
     from routers import wpp_bridge
     if body.session and (not wpp_bridge.enabled() or body.session != wpp_bridge.session_name()):
         raise HTTPException(400, "Selected session is not configured")
     row = {"id": new_id(), "name": body.name.strip(), "text": body.text.strip(),
-           "session": body.session,
-           "updated_at": now_iso(), "created_by": admin["id"]}
-    await db.marketing_draft_templates.insert_one(dict(row))
+           "session": body.session, "updated_at": now_iso(), "created_by": admin["id"]}
+    data = None
+    allowed = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+    if body.attachment:
+        if body.attachment.mime not in allowed:
+            raise HTTPException(400, "Choose a PDF, JPG, PNG or WebP image")
+        row["attachment"], data = parse_attachment(body.attachment.model_dump())
+    elif body.attachment_source_id:
+        source = await db.marketing_draft_templates.find_one({"id": body.attachment_source_id},
+            {"_id": 0, "attachment": 1, "attachment_bytes": 1})
+        if not source or not source.get("attachment") or not source.get("attachment_bytes"):
+            raise HTTPException(404, "Previous attachment no longer available")
+        row["attachment"], data = source["attachment"], source["attachment_bytes"]
+        if row["attachment"].get("mime") not in allowed or len(data) > 5 * 1024 * 1024:
+            raise HTTPException(400, "Unsupported previous attachment")
+    await db.marketing_draft_templates.insert_one({**row, **({"attachment_bytes": data} if data is not None else {})})
     return row
