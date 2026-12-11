@@ -209,6 +209,11 @@ async def whatsapp_webhook(request: Request, token: Optional[str] = None):
                 for layer in layers)
     if not text and not media:
         return {"ok": True, "skipped": "unsupported-event"}
+    # Explicit opt-out is applied by normalized phone, across all marketing accounts.
+    if text.strip().casefold() in {"stop", "unsubscribe", "opt out", "opt-out"}:
+        await db.marketing_consent.update_one({"_id": number}, {"$set": {
+            "phone": number, "contact_id": contact["id"], "status": "opted_out",
+            "source": "incoming_whatsapp", "updated_at": now_iso()}}, upsert=True)
     provider_id = pick("message_id", "messageId")
     if not isinstance(provider_id, str):
         provider_id = next((layer["id"] for layer in reversed(layers) if isinstance(layer.get("id"), str)), "")
@@ -468,7 +473,9 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
                    contact_max: Optional[int] = Query(None, ge=0),
-                   page: int = 1, limit: int = 50, admin=Depends(require_tickets)):
+                   page: int = 1, limit: int = 50, marketing_audience: bool = False, admin=Depends(require_tickets)):
+    if marketing_audience and admin.get("role") != "super_admin":
+        raise HTTPException(403, "Marketing audience requires Super Admin")
     today = crm_today()
     as_of = as_of or today
     can_customer = permitted(admin, "customers")
@@ -542,6 +549,31 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     priority = {"today": 0, "overdue": 1, "upcoming": 2, "none": 3}
     rows.sort(key=lambda c: (priority[c["followup_status"]],
                              c.get("next_followup_date") or "9999-12-31"))
+    audience = None
+    if marketing_audience:
+        phone_counts = Counter(p for c in raw_rows for p in contact_phones(c))
+        consent_by_phone = {d["phone"]: d async for d in db.marketing_consent.find({}, {"_id": 0})}
+        audience = {"eligible": 0, "missing_consent": 0, "blocked": 0, "invalid_or_shared": 0}
+        for c in rows:
+            phones = sorted(contact_phones(c))
+            valid = [p for p in phones if phone_counts[p] == 1]
+            permitted_phones = [p for p in valid if consent_by_phone.get(p, {}).get("status") == "opted_in"
+                                and consent_by_phone[p].get("contact_id") == c["id"]]
+            if c.get("crm_state") != "active" or outreach_blocked(c, suppression):
+                reason = "blocked"
+            elif not valid:
+                reason = "invalid_or_shared"
+            elif permitted_phones:
+                reason = "eligible"
+            else:
+                reason = "missing_consent"
+            audience[reason] += 1
+            c["marketing_eligibility"] = reason
+            c["marketing_phone"] = (phone_key(c.get("phone")) if phone_key(c.get("phone")) in permitted_phones
+                                    else permitted_phones[0] if permitted_phones else "") if reason == "eligible" else ""
+            c["marketing_valid_phones"] = valid if reason != "blocked" else []
+            c["marketing_consent"] = [{"phone": p, "status": consent_by_phone.get(p, {}).get("status", "unknown")
+                if consent_by_phone.get(p, {}).get("contact_id") == c["id"] else "unknown"} for p in valid]
     total = len(rows)
     items = rows[(page - 1) * limit:page * limit]
     for c in items:
@@ -551,7 +583,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     return {"items": items, "total": total, "page": page, "limit": limit,
             "pages": (total + limit - 1) // limit, "counts": counts,
             "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders},
-            "order_statuses": sorted(order_statuses)}
+            "order_statuses": sorted(order_statuses), "marketing_audience": audience}
 
 
 @router.get("/crm/customers/locations")
