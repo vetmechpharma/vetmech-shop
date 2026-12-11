@@ -1,5 +1,7 @@
 // Native Node 22+ Windows agent. No dependencies and no public inbound port.
 import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { parseEnv } from 'node:util';
 import { timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
@@ -42,6 +44,23 @@ async function main() {
   }
   const shop = (path,body) => call(site.origin+'/api'+path,{'X-WPP-Bridge-Key':key},'POST',body);
   const wpp = (path,method='GET',body) => call(local+path,{Authorization:'Bearer '+token},method,body,45000);
+  // Report read-only session metadata; no account tokens or sender switching.
+  const managerConfig=process.env.WPP_MANAGER_CONFIG || '';
+  let inventoryDue=0;
+  async function reportInventory(){
+    if(!managerConfig || Date.now()<inventoryDue)return;
+    inventoryDue=Date.now()+20000;
+    try{
+      const secret=parseEnv(await readFile(managerConfig,'utf8')).SECRET_KEY;
+      if(!secret)return;
+      const list=await call('http://127.0.0.1:21465/api/manager/sessions',{Authorization:'Bearer '+secret});
+      if(!list.ok || !Array.isArray(list.data?.sessions))return;
+      const items=list.data.sessions.filter(x=>typeof x.session==='string' && /^[A-Za-z0-9_-]{1,80}$/.test(x.session))
+        .slice(0,50).map(x=>({session:x.session,status:typeof x.status==='string' && /^[A-Za-z0-9_-]{1,40}$/.test(x.status)?x.status:'UNKNOWN'}));
+      const result=await shop('/integrations/wpp/session-inventory',{session,items});
+      if(!result.ok && result.status!==404)console.warn('Session inventory unavailable: HTTP '+result.status);
+    }catch{console.warn('Session inventory temporarily unavailable');}
+  }
   const server = http.createServer(async(req,res)=>{
     const a=Buffer.from(req.url||''), b=Buffer.from(hookPath);
     if(req.method!=='POST'||a.length!==b.length||!timingSafeEqual(a,b)){res.writeHead(404).end();return;}
@@ -76,6 +95,9 @@ async function main() {
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(21466,'127.0.0.1',resolve);});
   console.log('Local webhook listener ready; polling shop. No browser credentials exposed.');
+  // Inventory runs independently; an unavailable monitor cannot block chat sends.
+  void reportInventory();
+  setInterval(()=>void reportInventory(),20000).unref();
   let pending=null;
   while(true) {
     try {
