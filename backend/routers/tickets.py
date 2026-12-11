@@ -425,6 +425,12 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
             raise HTTPException(403, "Select a recent incoming message from this account to reply")
         if not (await reply_connection())["connected"]:
             raise HTTPException(503, "Reply account not connected")
+    marketing = body.get("marketing") is True
+    if marketing:
+        if secondary or not enabled() or admin.get("role") != "super_admin":
+            raise HTTPException(403, "Marketing requires the configured CRM account and Super Admin")
+        if not await db.marketing_consent.find_one({"_id": number, "contact_id": cid, "status": "opted_in"}, {"_id": 1}):
+            raise HTTPException(403, "No current marketing permission for this number")
     if requested() and not enabled():
         raise HTTPException(503, "Windows connector configuration incomplete")
     if enabled():
@@ -434,7 +440,7 @@ async def crm_whatsapp_send(cid: str, body: dict = Body(...), admin=Depends(requ
         message = {"id": new_id(), "contact_id": cid, "phone": number, "direction": "outgoing",
                    "text": text.strip(), "status": "queued", "engine": "wppconnect", "unread": False,
                    "provider_id": "", "actor": admin.get("name", ""), "created_at": now_iso(),
-                   "sender_session": sender}
+                   "sender_session": sender, "marketing": marketing}
         record = dict(message)
         if secondary:
             message["reply_to"] = reply_to
