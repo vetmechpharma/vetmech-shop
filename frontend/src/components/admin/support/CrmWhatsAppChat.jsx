@@ -29,10 +29,11 @@ export default function CrmWhatsAppChat({contact,onClose,initialDraft}) {
   const [text,setText]=useState(initialDraft?.text||"");
   const [file,setFile]=useState(initialDraft?.file||null);
   const [confirmed,setConfirmed]=useState(false);
+  const [replyTo,setReplyTo]=useState(null);
   const picker=useRef(null);
   const bridge=useQuery({queryKey:["wpp-windows-status"],queryFn:async()=>(await api.get("/crm/whatsapp/windows-status")).data,refetchInterval:5000,retry:false});
   const canAttach=bridge.data?.configured===true;
-  const draftReady=!initialDraft||(confirmed&&bridge.data?.connected===true&&bridge.data?.session===initialDraft.session);
+  const draftReady=initialDraft?(confirmed&&bridge.data?.connected===true&&bridge.data?.session===initialDraft.session):!replyTo||bridge.data?.reply?.connected===true;
   async function download(m){
     try{const r=await api.get(base+"/attachment/"+encodeURIComponent(m.id),{responseType:"blob"});const url=URL.createObjectURL(new Blob([r.data],{type:"application/octet-stream"}));const a=document.createElement("a");a.href=url;a.download=m.attachment.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){toast.error(apiError(e));}
   }
@@ -56,23 +57,26 @@ export default function CrmWhatsAppChat({contact,onClose,initialDraft}) {
   },[query.data,base,qc,contact.id]);
   const send=useMutation({mutationFn:async()=> {
     const payload={text:text.trim(),phone};
+    if(replyTo&&!initialDraft){payload.sender_session=replyTo.sender_session;payload.reply_to=replyTo.id;}
     if(file){const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(file);});payload.attachment={name:file.name,mime:file.type,base64};}
     return (await api.post(base,payload)).data;
   },
-    onSuccess:m=>{if(m.status==="sent"||m.status==="queued"){setText("");setFile(null);setConfirmed(false);if(m.status==="queued")toast.success("Message queued");}else{toast.error(m.status==="simulated"?"WhatsApp gateway is not configured; message not sent":"Message not sent. Check gateway connection.");}qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});},onError:e=>toast.error(apiError(e))});
+    onSuccess:m=>{if(m.status==="sent"||m.status==="queued"){setText("");setFile(null);setConfirmed(false);setReplyTo(null);if(m.status==="queued")toast.success("Message queued");}else{toast.error(m.status==="simulated"?"WhatsApp gateway is not configured; message not sent":"Message not sent. Check gateway connection.");}qc.invalidateQueries({queryKey:["crm-whatsapp-chat",contact.id]});},onError:e=>toast.error(apiError(e))});
   return <section role="region" aria-label={"WhatsApp chat with "+nameOf(contact)} className="fixed bottom-3 right-3 z-40 flex flex-col bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden w-[min(420px,calc(100vw-24px))] h-[min(520px,62vh)]">
     <header className="bg-emerald-800 text-white flex items-center gap-2 p-3 shrink-0">
       <MessageCircle className="w-5 h-5 shrink-0"/><div className="min-w-0 flex-1"><h3 className="font-bold truncate">{nameOf(contact)}</h3><p className="text-xs text-emerald-100 truncate">{phone||contact.phone}</p></div>
       <Button variant="ghost" size="icon" className="text-white hover:bg-emerald-700 h-8 w-8" aria-label="Close chat" onClick={onClose}><X className="w-5 h-5"/></Button>
     </header>
-    {query.data?.phones?.length>1&&<label className="text-xs flex items-center gap-2 p-2 border-b">Send to<select className="border rounded p-1 flex-1" value={phone} onChange={e=>{setPhone(e.target.value);setConfirmed(false);}}>{query.data.phones.map(n=><option key={n}>{n}</option>)}</select></label>}
+    {query.data?.phones?.length>1&&<label className="text-xs flex items-center gap-2 p-2 border-b">Send to<select className="border rounded p-1 flex-1" value={phone} onChange={e=>{setPhone(e.target.value);setConfirmed(false);setReplyTo(null);}}>{query.data.phones.map(n=><option key={n}>{n}</option>)}</select></label>}
     <div ref={scroll} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2 bg-[#eee9e1]">
       {query.isLoading?<Loader2 className="animate-spin mx-auto"/>:query.isError?<p className="text-sm text-red-700">{apiError(query.error)}</p>:<>
       {query.data?.total>items.length&&<Button variant="outline" className="w-full text-xs" disabled={limit>=500} onClick={()=>setLimit(n=>Math.min(500,n+100))}>{limit>=500?"Showing latest 500 messages":"Load older messages"}</Button>}
       {!items.length&&<p className="text-center text-xs text-slate-500">No messages captured yet. Start a conversation.</p>}
       {items.map(m=><div key={m.id} className={"flex "+(m.direction==="outgoing"?"justify-end":"justify-start")}>
         <div className={"max-w-[88%] rounded-lg px-3 py-2 shadow-sm "+(m.direction==="outgoing"?"bg-[#d9fdd3]":"bg-white")}>
+          {m.sender_session&&<p className="text-[10px] font-semibold text-emerald-800">Account: {m.sender_session}</p>}
           {m.text&&<p className="text-sm whitespace-pre-wrap break-words">{m.text}</p>}
+          {!initialDraft&&m.direction==="incoming"&&m.sender_session&&m.sender_session===bridge.data?.reply?.session&&bridge.data?.reply?.connected&&Date.now()-new Date(m.created_at).getTime()<86400000&&!items.some(x=>x.reply_to===m.id)&&<Button type="button" size="sm" variant="outline" onClick={()=>{setPhone(m.phone);setReplyTo(m);}}>Reply via {m.sender_session}</Button>}
           {m.attachment&&<button type="button" onClick={()=>download(m)} className="flex gap-2 items-center rounded border border-slate-300 p-2 mt-1 text-sm text-emerald-800 break-all text-left"><Paperclip size={15}/><span>{m.attachment.name}<small className="block text-slate-500">{Math.ceil(m.attachment.size/1024)} KB · Download</small></span></button>}
           {m.media_pending&&<p className="text-xs flex gap-1 items-center text-slate-600"><Paperclip size={13}/> Attachment received — download pending or unsupported</p>}
           <p className="text-[10px] mt-1 text-slate-500 text-right">{dateTime(m.created_at)} {m.direction==="outgoing"&&<span className={m.status==="sent"?"text-emerald-800":m.status==="queued"||m.status==="sending"?"text-amber-700":"text-red-700"}>· {m.status==="sent"?"Sent to gateway":m.status==="simulated"?"Not sent (simulation)":m.status==="queued"?"Queued":m.status==="uncertain"?"Delivery uncertain — check WhatsApp before resending":m.status}</span>}</p>
@@ -80,6 +84,7 @@ export default function CrmWhatsAppChat({contact,onClose,initialDraft}) {
       </div>)}</>}
     </div>
     {file&&<div className="flex items-center gap-2 px-3 py-1 text-xs bg-slate-50"><Paperclip size={14}/><span className="truncate flex-1">{file.name} · {Math.ceil(file.size/1024)} KB</span><button type="button" aria-label="Remove attachment" disabled={send.isPending} onClick={()=>setFile(null)}><X size={16}/></button></div>}
+    {replyTo&&<div className="p-2 border-t bg-emerald-50 flex items-center gap-2 text-xs"><span className="flex-1 font-semibold">Replying to incoming message via {replyTo.sender_session}</span><Button variant="ghost" size="sm" onClick={()=>setReplyTo(null)}>Cancel reply</Button></div>}
     {initialDraft&&<div className="shrink-0 border-t p-2 bg-amber-50 text-xs space-y-1">
       <p className="font-semibold">Individual marketing message · {initialDraft.session}</p>
       <label className="flex gap-2 items-start"><input type="checkbox" checked={confirmed} disabled={send.isPending||!phone} onChange={e=>setConfirmed(e.target.checked)}/><span>I confirm this recipient ({phone||"select number"}) has opted in to receive this relevant marketing message.</span></label>
