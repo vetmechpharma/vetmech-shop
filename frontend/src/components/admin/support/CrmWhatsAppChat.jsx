@@ -88,7 +88,7 @@ export default function CrmWhatsAppChat({contact,onClose,initialDraft}) {
     {replyTo&&<div className="p-2 border-t bg-emerald-50 flex items-center gap-2 text-xs"><span className="flex-1 font-semibold">Replying to incoming message via {replyTo.sender_session}</span><Button variant="ghost" size="sm" onClick={()=>setReplyTo(null)}>Cancel reply</Button></div>}
     {initialDraft&&<div className="shrink-0 border-t p-2 bg-amber-50 text-xs space-y-1">
       <p className="font-semibold">Individual marketing message · {initialDraft.session}</p>
-      <p>Recorded marketing opt-in · {phone}. Permission is rechecked by the server before dispatch.</p>
+      <p>Recipient: {phone} · Eligibility checked before sending.</p>
       {bridge.data?.connected!==true&&<p className="text-red-700">The configured WhatsApp connection must be online before sending.</p>}
     </div>}
     <form className="shrink-0 p-2 flex gap-2 items-end border-t" onSubmit={e=>{e.preventDefault();if((text.trim()||(file&&canAttach))&&phone&&!send.isPending&&!query.isError&&(!file||canAttach)&&draftReady)send.mutate();}}>
