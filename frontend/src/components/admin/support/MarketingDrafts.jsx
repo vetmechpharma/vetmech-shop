@@ -28,20 +28,17 @@ function WhatsAppPreview({text,attachment,previewUrl}){
   </div>;
 }
 
-export default function MarketingDrafts({total,audience,filters,loading,onClose,contacts=[],crmPage=1,crmPages=1,onCrmPageChange,onReviewSend}){
+export default function MarketingDrafts({onClose,onReviewSend}){
   const qc=useQueryClient();
   const [q,setQ]=useState("");
   const [search,setSearch]=useState("");
   const [page,setPage]=useState(1);
   const [session,setSession]=useState("");
   const [recipientId,setRecipientId]=useState("");
-  const [selection,setSelection]=useState([]);
-  const [reviewMode,setReviewMode]=useState("manual");
-  const [group,setGroup]=useState(1);
-  const [selectedOnly,setSelectedOnly]=useState(false);
-  const filterKey=JSON.stringify(filters);
-  useEffect(()=>{setSelection([]);setReviewMode("manual");setGroup(1);setSelectedOnly(false);setRecipientId("");},[filterKey]);
-  const reviewablePage=loading?[]:contacts.filter(c=>c.marketing_reviewable===true);
+  const [recipientSearch,setRecipientSearch]=useState("");
+  const [recipientPage,setRecipientPage]=useState(1);
+  const recipients=useQuery({queryKey:["marketing-recipients",recipientSearch,recipientPage],queryFn:async()=>(await api.get(base+"/recipients",{params:{q:recipientSearch,page:recipientPage}})).data,retry:false,refetchOnWindowFocus:true});
+  useEffect(()=>{setRecipientId("");},[recipientSearch,recipientPage]);
   const editor=useRef(null);
   useEffect(()=>{const timer=setTimeout(()=>{setSearch(q.trim());setPage(1);},250);return ()=>clearTimeout(timer);},[q]);
   const [pid,setPid]=useState("");
@@ -67,14 +64,13 @@ export default function MarketingDrafts({total,audience,filters,loading,onClose,
   async function downloadMedia(){
     try{const data=file||(await api.get(base+"/templates/"+encodeURIComponent(savedMedia.id)+"/attachment",{responseType:"blob"})).data;const url=URL.createObjectURL(data);const a=document.createElement("a");a.href=url;a.download=attachment.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){toast.error(apiError(e));}
   }
-  const [size,setSize]=useState(30);
   const [include,setInclude]=useState({description:true,mrp:true,rate:false,offers:true,link:true});
   const templates=useQuery({queryKey:["marketing-drafts"],queryFn:async()=>(await api.get(base+"/templates")).data,retry:false});
   const sessions=useQuery({queryKey:["marketing-sessions"],queryFn:async()=>(await api.get(base+"/sessions")).data,refetchInterval:5000,retry:false});
   const products=useQuery({queryKey:["marketing-product-search",search,page],queryFn:async()=>(await api.get(base+"/products",{params:{q:search,page}})).data,retry:false});
   const availableSessions=sessions.data?.items||[];
   const selectedSession=availableSessions.find(v=>v.id===session&&v.configured);
-  const recipient=filters.crmState==="active"&&!loading?contacts.find(c=>c.id===recipientId&&c.marketing_eligibility==="eligible"):null;
+  const recipient=!recipients.isFetching&&!recipients.isError?recipients.data?.items?.find(c=>c.id===recipientId):null;
   const review=useMutation({mutationFn:async()=>{
     if(!recipient||!selectedSession?.connected||(!text.trim()&&!attachment))throw Error("Select one active recipient and a connected CRM session");
     let media=file;
@@ -112,64 +108,9 @@ export default function MarketingDrafts({total,audience,filters,loading,onClose,
     parts.push("Contact VETMECH for applicable pricing and availability. Reply STOP to opt out.");
     setText(parts.filter(Boolean).join("\n\n").slice(0,4000));
   }
-  const count=filters.crmState==="active"&&!loading?Number(audience?.reviewable)||0:0;
-  const batches=Math.ceil(count/size);
-  const currentGroup=Math.max(1,Math.min(group,batches||1));
-  const groupCount=Math.max(0,Math.min(size,count-(currentGroup-1)*size));
-  const isSelected=c=>c.marketing_reviewable===true&&(reviewMode==="all"||
-    (reviewMode==="group"?Number.isInteger(c.marketing_review_index)&&Math.floor(c.marketing_review_index/size)+1===currentGroup:selection.includes(c.id)));
-  const selectedCount=loading?0:reviewMode==="all"?count:reviewMode==="group"?groupCount:Math.min(selection.length,count);
-  const visibleContacts=selectedOnly?contacts.filter(isSelected):contacts;
   return <section className="border rounded-xl bg-white p-4 space-y-4">
     <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-red-800">WhatsApp Marketing</h2><p className="text-xs text-slate-500">Template editor · individual CRM conversations</p></div><Button variant="outline" onClick={onClose}>Close</Button></div>
     {templates.isError?<p className="text-red-700 text-sm">{apiError(templates.error)}</p>:templates.isLoading?<p>Loading marketing workspace…</p>:<>
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Contacts available for planning</p><p className="text-2xl font-bold">{loading?"—":count}</p></div>
-        <label className="rounded-lg border p-3 text-xs text-slate-600">Review group size<Input type="number" min={1} max={500} value={size} onChange={e=>{setSize(Math.max(1,Math.min(500,Math.trunc(Number(e.target.value)||1))));setGroup(1);}} /></label>
-        <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Review groups</p><p className="text-2xl font-bold">{batches}</p>{batches>0&&<p className="text-xs">{batches-1} × {size} + {count-(batches-1)*size}</p>}</div>
-      </div>
-      <p className="text-xs text-amber-800">Active contacts with unique valid numbers can be selected for planning. Delivery eligibility is checked separately.</p>
-      <div className="rounded-lg border p-3 space-y-3">
-        <h3 className="font-bold text-sm">Marketing audience review</h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-          {[["Available for review",audience?.reviewable],["Eligible for delivery",audience?.eligible],["Invalid / shared number",audience?.invalid_or_shared],["Inactive / blocked",audience?.blocked]].map(([label,value])=><div key={label} className="border rounded p-2"><strong className="block text-lg">{loading?"—":value??0}</strong>{label}</div>)}
-        </div>
-        <div className="grid sm:grid-cols-2 gap-3">
-          <label className="text-sm font-medium">Selection mode
-            <select className="block border rounded p-2 w-full mt-1" aria-label="Review selection mode" value={reviewMode} onChange={e=>{setReviewMode(e.target.value);setSelectedOnly(false);}}>
-              <option value="manual">Multiple contacts — manual selection</option>
-              <option value="all" disabled={!count}>All filtered contacts</option>
-              <option value="group" disabled={!batches}>Choose review group</option>
-            </select>
-          </label>
-          {reviewMode==="group"&&<label className="text-sm font-medium">Review group
-            <select className="block border rounded p-2 w-full mt-1" aria-label="Choose review group" value={currentGroup} onChange={e=>setGroup(Number(e.target.value))}>
-              {Array.from({length:batches},(_,i)=><option key={i+1} value={i+1}>Group {i+1} — {Math.min(size,count-i*size)} contacts</option>)}
-            </select>
-          </label>}
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <Button type="button" size="sm" variant="outline" disabled={loading||!count} onClick={()=>{setReviewMode("all");setSelectedOnly(false);}}>Select all for review ({count})</Button>
-          <Button type="button" size="sm" variant="outline" disabled={loading||!reviewablePage.length} onClick={()=>{setReviewMode("manual");setSelection(old=>[...new Set([...old,...reviewablePage.map(c=>c.id)])]);}}>Select all on page</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={()=>{setSelection([]);setReviewMode("manual");setSelectedOnly(false);}}>Clear selection</Button>
-          <strong className="text-sm">{selectedCount} selected for review</strong>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedOnly} onChange={e=>setSelectedOnly(e.target.checked)}/> Show selected only</label>
-        </div>
-        <div className="max-h-64 overflow-auto divide-y border rounded">
-          {loading?<p className="p-2 text-xs">Updating audience…</p>:visibleContacts.length?visibleContacts.map(c=><label key={c.id} className="flex gap-2 items-center p-2 text-sm">
-            <input type="checkbox" disabled={reviewMode!=="manual"||c.marketing_reviewable!==true} checked={isSelected(c)} onChange={e=>setSelection(old=>e.target.checked?[...new Set([...old,c.id])]:old.filter(id=>id!==c.id))}/>
-            <span className="flex-1">{c.contact_name||"Contact"}</span>
-            {c.marketing_reviewable===true&&Number.isInteger(c.marketing_review_index)&&<span className="text-xs font-medium text-slate-600">Group {Math.floor(c.marketing_review_index/size)+1}</span>}
-            <span className="text-xs text-slate-600">{({eligible:"Available for review",missing_consent:"Available for review",blocked:"Blocked",invalid_or_shared:"Invalid / shared"})[c.marketing_eligibility]||"Not verified"}</span>
-          </label>):<p className="p-2 text-xs">No matching contacts on this page.</p>}
-        </div>
-        <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-600">
-          <span>CRM page {crmPage} / {crmPages} · {loading?"—":contacts.filter(isSelected).length} selected on this page</span>
-          <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={loading||crmPage<=1} onClick={()=>onCrmPageChange?.(crmPage-1)}>Previous</Button><Button type="button" size="sm" variant="outline" disabled={loading||crmPage>=crmPages} onClick={()=>onCrmPageChange?.(crmPage+1)}>Next</Button></div>
-        </div>
-        <p className="text-xs text-slate-500">Selection applies across filtered CRM pages for planning only. Group numbers follow the filtered contact order and can change when contacts or filters change. Selecting contacts does not change delivery permission.</p>
-
-      </div>
       <div className="rounded-lg border p-3 space-y-2"><h3 className="font-bold text-sm">WhatsApp sessions</h3><p className="text-xs text-slate-500">The marketing sender is the configured CRM account. Customer-reply accounts are used from the individual CRM chat, not for campaign dispatch.</p>{sessions.isError?<p className="text-red-700 text-xs">{apiError(sessions.error)} <button className="underline" onClick={()=>sessions.refetch()}>Retry</button></p>:sessions.isLoading?<p className="text-xs">Checking sessions…</p>:!availableSessions.length?<p className="text-xs text-amber-700">No configured WhatsApp session available.</p>:<><select aria-label="Select WhatsApp session" className="border rounded p-2 w-full" value={session} onChange={e=>setSession(e.target.value)}><option value="">Select session…</option>{availableSessions.map(v=><option key={v.id} value={v.id} disabled={!v.configured}>{v.name} · {v.connected?"Connected":v.online?"Not linked":"Status unavailable"}{v.configured?" · CRM":v.reply_only?" · Customer replies":" · Monitor only"}</option>)}</select>{availableSessions.map(v=><div key={v.id} className="flex justify-between gap-2 text-xs"><span>{v.name} · {v.provider} · {v.configured?"CRM":v.reply_only?"Customer replies":"Monitor only"}</span><span className={v.connected?"text-green-700":"text-amber-700"}>{v.connected?"Connected":v.status&&v.status!=="UNKNOWN"?v.status:v.online?"Not linked":"Status unavailable"}</span></div>)}</>}</div>
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="space-y-3"><h3 className="font-bold">1. Choose content</h3>
@@ -211,8 +152,10 @@ export default function MarketingDrafts({total,audience,filters,loading,onClose,
           <p className="text-xs text-slate-500">{text.length}/4000 · Review product claims and prices. </p>
           <div className="border rounded-lg p-3 space-y-2">
             <h4 className="font-bold text-sm">Send to one CRM contact</h4>
-            <p className="text-xs text-slate-500">Choose an individual from the current filtered CRM page. Choose an eligible contact and review the phone number before sending.</p>
-            <select aria-label="Choose one recipient" className="border rounded p-2 w-full text-sm" value={recipient?.id||""} disabled={loading||filters.crmState!=="active"||review.isPending} onChange={e=>setRecipientId(e.target.value)}><option value="">Select contact…</option>{filters.crmState==="active"&&!loading&&contacts.filter(c=>c.marketing_eligibility==="eligible").map(c=><option key={c.id} value={c.id}>{c.contact_name||c.name||"Contact"} · {c.marketing_phone}</option>)}</select>
+            <Input aria-label="Search permitted customers" placeholder="Search customer name, mobile or location" maxLength={100} value={recipientSearch} onChange={e=>{setRecipientSearch(e.target.value);setRecipientPage(1);setRecipientId("");}}/>
+            {recipients.isError?<p className="text-xs text-red-700">{apiError(recipients.error)} <button type="button" className="underline" onClick={()=>recipients.refetch()}>Retry</button></p>:recipients.isFetching?<p className="text-xs text-slate-500">Loading customers…</p>:!(recipients.data?.total)?<p className="text-xs text-slate-600">No matching customers with recorded WhatsApp marketing permission. Record permission in the relevant CRM contact first.</p>:<p className="text-xs text-slate-500">{recipients.data.total} customers available</p>}
+            <select aria-label="Choose one recipient" className="border rounded p-2 w-full text-sm" value={recipient?.id||""} disabled={recipients.isFetching||recipients.isError||review.isPending||!recipients.data?.items?.length} onChange={e=>setRecipientId(e.target.value)}><option value="">Select customer…</option>{(recipients.data?.items||[]).map(c=><option key={c.id} value={c.id}>{[c.prefix,c.contact_name].filter(Boolean).join(" ")||"Contact"} · {c.marketing_phone}</option>)}</select>
+            {(recipients.data?.pages||0)>1&&<div className="flex items-center justify-between gap-2 text-xs"><Button type="button" variant="outline" size="sm" disabled={recipientPage<=1||recipients.isFetching} onClick={()=>setRecipientPage(p=>p-1)}>Previous</Button><span>Page {recipientPage} / {recipients.data.pages}</span><Button type="button" variant="outline" size="sm" disabled={recipientPage>=recipients.data.pages||recipients.isFetching} onClick={()=>setRecipientPage(p=>p+1)}>Next</Button></div>}
             <Button type="button" className="w-full bg-emerald-700 text-white hover:bg-emerald-800" disabled={!recipient||!selectedSession?.connected||(!text.trim()&&!attachment)||review.isPending||save.isPending} onClick={()=>review.mutate()}>{review.isPending?"Preparing chat…":"Review & Send"}</Button>
             {!selectedSession?.connected&&<p className="text-xs text-amber-700">Select a connected CRM session above.</p>}
             <p className="text-xs text-slate-500">This opens one CRM chat with your message and attachment. It does not send to a list or group.</p>
