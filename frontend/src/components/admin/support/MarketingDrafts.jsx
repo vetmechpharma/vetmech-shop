@@ -39,7 +39,7 @@ export default function MarketingDrafts({total,audience,filters,loading,onClose,
   const [allEligible,setAllEligible]=useState(false);
   const filterKey=JSON.stringify(filters);
   useEffect(()=>{setSelection([]);setAllEligible(false);setRecipientId("");},[filterKey]);
-  const eligiblePage=loading?[]:contacts.filter(c=>c.marketing_eligibility==="eligible");
+  const reviewablePage=loading?[]:contacts.filter(c=>c.marketing_reviewable===true);
   const editor=useRef(null);
   useEffect(()=>{const timer=setTimeout(()=>{setSearch(q.trim());setPage(1);},250);return ()=>clearTimeout(timer);},[q]);
   const [pid,setPid]=useState("");
@@ -110,35 +110,35 @@ export default function MarketingDrafts({total,audience,filters,loading,onClose,
     parts.push("Contact VETMECH for applicable pricing and availability. Reply STOP to opt out.");
     setText(parts.filter(Boolean).join("\n\n").slice(0,4000));
   }
-  const count=filters.crmState==="active"&&!loading?Number(audience?.eligible)||0:0;
+  const count=filters.crmState==="active"&&!loading?Number(audience?.reviewable)||0:0;
   const selectedCount=loading?0:allEligible?count:Math.min(selection.length,count);
   const batches=Math.ceil(count/size);
   return <section className="border rounded-xl bg-white p-4 space-y-4">
     <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold text-red-800">WhatsApp Marketing</h2><p className="text-xs text-slate-500">Template editor · individual CRM conversations</p></div><Button variant="outline" onClick={onClose}>Close</Button></div>
     {templates.isError?<p className="text-red-700 text-sm">{apiError(templates.error)}</p>:templates.isLoading?<p>Loading marketing workspace…</p>:<>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Eligible filtered contacts</p><p className="text-2xl font-bold">{loading?"—":count}</p></div>
+        <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Contacts available for planning</p><p className="text-2xl font-bold">{loading?"—":count}</p></div>
         <label className="rounded-lg border p-3 text-xs text-slate-600">Review group size<Input type="number" min={1} max={500} value={size} onChange={e=>setSize(Math.max(1,Math.min(500,Number(e.target.value)||1)))} /></label>
         <div className="rounded-lg border p-3"><p className="text-xs text-slate-500">Review groups (estimate)</p><p className="text-2xl font-bold">{batches}</p>{batches>0&&<p className="text-xs">{batches-1} × {size} + {count-(batches-1)*size}</p>}</div>
       </div>
-      <p className="text-xs text-amber-800">Audience counts cover all matching CRM pages. Only eligible contacts can be selected. Groups are for review only.</p>
+      <p className="text-xs text-amber-800">Active contacts with unique valid numbers can be selected for planning. Delivery eligibility is checked separately.</p>
       <div className="rounded-lg border p-3 space-y-3">
         <h3 className="font-bold text-sm">Marketing audience review</h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-          {[[ "Eligible",audience?.eligible],["Not eligible for marketing",audience?.missing_consent],["Invalid / shared number",audience?.invalid_or_shared],["Inactive / blocked",audience?.blocked]].map(([label,value])=><div key={label} className="border rounded p-2"><strong className="block text-lg">{loading?"—":value??0}</strong>{label}</div>)}
+          {[["Available for review",audience?.reviewable],["Eligible for delivery",audience?.eligible],["Invalid / shared number",audience?.invalid_or_shared],["Inactive / blocked",audience?.blocked]].map(([label,value])=><div key={label} className="border rounded p-2"><strong className="block text-lg">{loading?"—":value??0}</strong>{label}</div>)}
         </div>
         <div className="flex flex-wrap gap-2 items-center">
-          <Button type="button" size="sm" variant="outline" disabled={loading||!count} onClick={()=>{setAllEligible(true);setSelection([]);}}>Review all eligible ({count})</Button>
-          <Button type="button" size="sm" variant="outline" disabled={loading||!eligiblePage.length} onClick={()=>{setAllEligible(false);setSelection(old=>[...new Set([...old,...eligiblePage.map(c=>c.id)])]);}}>Select eligible on page</Button>
+          <Button type="button" size="sm" variant="outline" disabled={loading||!count} onClick={()=>{setAllEligible(true);setSelection([]);}}>Select all for review ({count})</Button>
+          <Button type="button" size="sm" variant="outline" disabled={loading||!reviewablePage.length} onClick={()=>{setAllEligible(false);setSelection(old=>[...new Set([...old,...reviewablePage.map(c=>c.id)])]);}}>Select all on page</Button>
           <Button type="button" size="sm" variant="ghost" onClick={()=>{setSelection([]);setAllEligible(false);}}>Clear selection</Button>
           <strong className="text-sm">{selectedCount} selected for review</strong>
         </div>
         <div className="max-h-52 overflow-auto divide-y border rounded">
           {loading?<p className="p-2 text-xs">Updating audience…</p>:contacts.length?contacts.map(c=><label key={c.id} className="flex gap-2 items-center p-2 text-sm">
-            <input type="checkbox" disabled={allEligible||c.marketing_eligibility!=="eligible"} checked={c.marketing_eligibility==="eligible"&&(allEligible||selection.includes(c.id))} onChange={e=>setSelection(old=>e.target.checked?[...new Set([...old,c.id])]:old.filter(id=>id!==c.id))}/>
-            <span className="flex-1">{c.contact_name||"Contact"}</span><span className="text-xs text-slate-600">{({eligible:"Eligible",missing_consent:"Not eligible",blocked:"Blocked",invalid_or_shared:"Invalid / shared"})[c.marketing_eligibility]||"Not verified"}</span></label>):<p className="p-2 text-xs">No matching contacts</p>}
+            <input type="checkbox" disabled={allEligible||c.marketing_reviewable!==true} checked={c.marketing_reviewable===true&&(allEligible||selection.includes(c.id))} onChange={e=>setSelection(old=>e.target.checked?[...new Set([...old,c.id])]:old.filter(id=>id!==c.id))}/>
+            <span className="flex-1">{c.contact_name||"Contact"}</span><span className="text-xs text-slate-600">{({eligible:"Available for review",missing_consent:"Available for review",blocked:"Blocked",invalid_or_shared:"Invalid / shared"})[c.marketing_eligibility]||"Not verified"}</span></label>):<p className="p-2 text-xs">No matching contacts</p>}
         </div>
-        <p className="text-xs text-slate-500">Selection is for review, not a bulk send queue. All-eligible mode uses the current filtered count; clear and review again when filters change.</p>
+        <p className="text-xs text-slate-500">Selection is for planning only. Selecting a contact does not change its delivery permission. Selection resets when filters change.</p>
 
       </div>
       <div className="rounded-lg border p-3 space-y-2"><h3 className="font-bold text-sm">WhatsApp sessions</h3><p className="text-xs text-slate-500">The marketing sender is the configured CRM account. Customer-reply accounts are used from the individual CRM chat, not for campaign dispatch.</p>{sessions.isError?<p className="text-red-700 text-xs">{apiError(sessions.error)} <button className="underline" onClick={()=>sessions.refetch()}>Retry</button></p>:sessions.isLoading?<p className="text-xs">Checking sessions…</p>:!availableSessions.length?<p className="text-xs text-amber-700">No configured WhatsApp session available.</p>:<><select aria-label="Select WhatsApp session" className="border rounded p-2 w-full" value={session} onChange={e=>setSession(e.target.value)}><option value="">Select session…</option>{availableSessions.map(v=><option key={v.id} value={v.id} disabled={!v.configured}>{v.name} · {v.connected?"Connected":v.online?"Not linked":"Status unavailable"}{v.configured?" · CRM":v.reply_only?" · Customer replies":" · Monitor only"}</option>)}</select>{availableSessions.map(v=><div key={v.id} className="flex justify-between gap-2 text-xs"><span>{v.name} · {v.provider} · {v.configured?"CRM":v.reply_only?"Customer replies":"Monitor only"}</span><span className={v.connected?"text-green-700":"text-amber-700"}>{v.connected?"Connected":v.status&&v.status!=="UNKNOWN"?v.status:v.online?"Not linked":"Status unavailable"}</span></div>)}</>}</div>
