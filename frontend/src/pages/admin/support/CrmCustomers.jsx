@@ -241,6 +241,7 @@ function FollowupDialog({ contact, onClose }) {
 }
 export default function CrmCustomers() {
   const [marketingOpen,setMarketingOpen]=useState(false);
+  const [permissionContact,setPermissionContact]=useState(null);
   const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", crmState:"active", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
@@ -255,8 +256,8 @@ export default function CrmCustomers() {
   const contactAction = useMutation({mutationFn: async () => confirmContact.kind==="delete" ? api.delete("/crm/customers/"+confirmContact.contact.id) : api.post("/crm/customers/"+confirmContact.contact.id+"/stop-contact",{}), onSuccess:()=>{qc.invalidateQueries();setConfirmContact(null);setPage(1);toast.success("Contact updated");},onError:e=>toast.error(apiError(e))});
   const f = filters;
   const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
-    queryKey: ["crm-customers", filters, page, marketingOpen],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, crm_state:f.crmState, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50, marketing_audience:marketingOpen||undefined } })).data,
+    queryKey: ["crm-customers", filters, page],
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, crm_state:f.crmState, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50 } })).data,
     staleTime: 0, placeholderData: previous => previous, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
   const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
@@ -287,7 +288,7 @@ export default function CrmCustomers() {
   return <div className="space-y-4">
     <div className="flex items-center justify-between flex-wrap gap-3">
       <div><h1 className="font-heading text-2xl font-bold text-vm-ink">CRM Contacts</h1><p className="text-slate-500 text-sm">Customer directory · order activity · follow-up planner</p></div>
-      <div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={()=>setMarketingOpen(v=>!v)}><MessageCircle className="w-4 h-4 mr-2"/>WhatsApp Marketing</Button><Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
+      <div className="flex gap-2 flex-wrap">{data?.permissions?.marketing&&<Button variant="outline" onClick={()=>setMarketingOpen(v=>!v)}><MessageCircle className="w-4 h-4 mr-2"/>WhatsApp Marketing</Button>}<Button variant="outline" onClick={()=>setImportOpen(true)}><Upload className="w-4 h-4 mr-2"/>Import Excel</Button><Button className={PRIMARY} onClick={()=>{setEditing(null);setDialog(true);}} data-testid="add-customer"><Plus className="w-4 h-4 mr-2"/>Add Contact</Button></div>
     </div>
     <CrmWhatsAppUnread onOpen={setChatContact}/>
     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
@@ -316,7 +317,7 @@ export default function CrmCustomers() {
       </div>
       <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Status, Prefix and Name stay fixed while you scroll horizontally.</p>
     </div>
-    {marketingOpen&&<MarketingDrafts total={data?.total} audience={data?.marketing_audience} filters={f} loading={isFetching||isLoading||isError} contacts={data?.items||[]} crmPage={page} crmPages={Math.max(1,data?.pages||1)} onCrmPageChange={setPage} onReviewSend={(contact,draft)=>setChatContact({...contact,initialMarketingDraft:draft,draftKey:Date.now()})} onClose={()=>setMarketingOpen(false)}/>}
+    {marketingOpen&&data?.permissions?.marketing&&<MarketingDrafts onReviewSend={(contact,draft)=>setChatContact({...contact,initialMarketingDraft:draft,draftKey:Date.now()})} onClose={()=>setMarketingOpen(false)}/>}
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
       <Table className="crm-directory-table text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i<3?"crm-pinned crm-pinned-"+i:"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
         {isLoading?<TableRow><TableCell colSpan={headings.length} className="text-center py-10"><Loader2 className="w-5 h-5 animate-spin inline"/></TableCell></TableRow>:isError?<TableRow><TableCell colSpan={headings.length}>Unable to load contacts: {apiError(error)} <Button variant="outline" onClick={()=>refetch()}>Retry</Button></TableCell></TableRow>:!(data?.items||[]).length?<TableRow><TableCell colSpan={headings.length} className="text-center py-8">No matching contacts. <Button variant="outline" size="sm" onClick={reset}>Clear all filters</Button></TableCell></TableRow>:data.items.map(c=><TableRow key={c.id} data-testid={"crm-row-"+c.id} className={c.do_not_contact?"crm-row-blocked bg-red-100 text-red-900":c.followup_status==="today"?"crm-row-today bg-red-50":c.followup_status==="overdue"?"crm-row-overdue bg-amber-50":""}>
@@ -338,6 +339,7 @@ export default function CrmCustomers() {
             {c.registered_customer_id&&<Link className="inline-flex items-center gap-1 font-semibold text-red-700 px-2" to={"/admin/customers/"+encodeURIComponent(c.registered_customer_id)+"/360"}>360<ExternalLink className="w-3 h-3"/></Link>}
             <Button size="icon" variant="ghost" aria-label="View contact" onClick={()=>setDetailId(c.id)}><Eye className="w-4 h-4"/></Button>{!c.do_not_contact&&<Button size="icon" variant="ghost" aria-label="Edit contact" onClick={()=>{setEditing(c);setDialog(true);}}><Pencil className="w-4 h-4"/></Button>}
             {!c.do_not_contact&&c.phone&&<a href={"tel:"+c.phone} aria-label="Call contact" className="p-2"><Phone className="w-4 h-4"/></a>}{!c.do_not_contact&&(mobile(c.phone)||mobile(c.alt_phone))&&<Button size="icon" variant="ghost" aria-label="WhatsApp chat" title="Open WhatsApp chat" className="text-emerald-700" onClick={()=>setChatContact(c)}><MessageCircle className="w-4 h-4"/></Button>}
+            {data?.permissions?.marketing&&!c.do_not_contact&&(mobile(c.phone)||mobile(c.alt_phone))&&<Button variant="outline" size="sm" title="Record actual WhatsApp marketing permission for this customer" onClick={()=>setPermissionContact(c)}>Permission</Button>}
             {!c.do_not_contact&&<Button variant="ghost" size="icon" title="Not interested — no more follow-up" aria-label="Do not contact" onClick={()=>setConfirmContact({kind:"stop",contact:c})}><Ban className="w-4 h-4 text-red-700"/></Button>}
             {c.crm_state!=="deleted"&&<Button variant="ghost" size="icon" title="Delete CRM contact" aria-label="Delete CRM contact" onClick={()=>setConfirmContact({kind:"delete",contact:c})}><Trash2 className="w-4 h-4 text-red-700"/></Button>}
           </div></TableCell>
@@ -349,6 +351,7 @@ export default function CrmCustomers() {
     <ImportDialog open={importOpen} onOpenChange={setImportOpen}/>
     <CustomerProfile id={detailId} onClose={()=>setDetailId(null)} onEdit={c=>{setDetailId(null);setEditing(c);setDialog(true);}} onOpenTicket={setTicketId} onChat={c=>{setDetailId(null);setChatContact(c);}}/>
     {chatContact&&<CrmWhatsAppChat key={chatContact.id+":"+(chatContact.draftKey||"chat")} contact={chatContact} initialDraft={chatContact.initialMarketingDraft} onClose={()=>setChatContact(null)}/>}
+    {permissionContact&&<CustomerMarketingPermission key={permissionContact.id} contact={permissionContact} onClose={()=>setPermissionContact(null)}/>}
     <FollowupDialog contact={followContact} onClose={()=>setFollowContact(null)}/>
     <Dialog open={!!confirmContact} onOpenChange={open=>{if(!open&&!contactAction.isPending)setConfirmContact(null);}}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>{confirmContact?.kind==="delete"?"Delete CRM contact?":"Mark as Do Not Contact?"}</DialogTitle></DialogHeader><p className="text-sm">{confirmContact?.contact?.contact_name} will be hidden from active contact lists, follow-ups and contact exports. Account and transaction history are retained.</p><div className="flex justify-end gap-2"><Button variant="outline" disabled={contactAction.isPending} onClick={()=>setConfirmContact(null)}>Cancel</Button><Button className={PRIMARY} disabled={contactAction.isPending} onClick={()=>contactAction.mutate()}>Confirm</Button></div></DialogContent></Dialog>
     <TicketDetailSheet id={ticketId} onClose={()=>setTicketId(null)}/>
@@ -421,4 +424,22 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket, onChat }) {
       </SheetContent>
     </Sheet>
   );
+}
+
+function CustomerMarketingPermission({contact,onClose}) {
+  const qc=useQueryClient();
+  const [phone,setPhone]=useState("");
+  const [evidence,setEvidence]=useState("");
+  const permission=useQuery({queryKey:["marketing-permission",contact.id],queryFn:async()=>(await api.get("/admin/marketing/consent/"+encodeURIComponent(contact.id))).data,retry:false});
+  const selected=permission.data?.items?.find(p=>p.phone===phone);
+  const save=useMutation({mutationFn:async opted_in=>(await api.put("/admin/marketing/consent/"+encodeURIComponent(contact.id),{phone,opted_in,evidence:evidence.trim()})).data,onSuccess:()=>{qc.invalidateQueries({queryKey:["marketing-permission",contact.id]});qc.invalidateQueries({queryKey:["marketing-recipients"]});setEvidence("");toast.success("Customer permission updated");},onError:e=>toast.error(apiError(e))});
+  return <Dialog open onOpenChange={v=>{if(!v&&!save.isPending)onClose();}}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>WhatsApp permission</DialogTitle></DialogHeader>
+    <p className="font-semibold text-sm">{[contact.prefix,contact.contact_name].filter(Boolean).join(" ")}</p>
+    {permission.isLoading?<p className="text-sm">Loading…</p>:permission.isError?<p className="text-sm text-red-700">{apiError(permission.error)} <button className="underline" onClick={()=>permission.refetch()}>Retry</button></p>:!permission.data?.items?.length?<p className="text-sm">No unique valid number available for this contact.</p>:<>
+      <Label>Mobile number</Label><select className="border rounded p-2 w-full text-sm" value={phone} onChange={e=>{setPhone(e.target.value);setEvidence("");}}><option value="">Select mobile number</option>{permission.data.items.map(p=><option key={p.phone} value={p.phone}>{p.phone} · {p.status==="opted_in"?"Permitted":p.status==="opted_out"?"Withdrawn":"Not recorded"}</option>)}</select>
+      {selected&&<p className="text-xs text-slate-600">Current status: {selected.status==="opted_in"?"Permitted":selected.status==="opted_out"?"Withdrawn":"Not recorded"}</p>}
+      <Label>Permission evidence</Label><Textarea rows={3} maxLength={500} value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Record the customer's actual permission or withdrawal, date and source."/>
+      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={save.isPending} onClick={onClose}>Close</Button><Button variant="outline" disabled={!selected||!evidence.trim()||save.isPending||permission.isFetching} onClick={()=>save.mutate(false)}>Withdraw</Button><Button className="bg-emerald-700 text-white hover:bg-emerald-800" disabled={!selected||!evidence.trim()||save.isPending||permission.isFetching} onClick={()=>save.mutate(true)}>Record permission</Button></div>
+    </>}
+  </DialogContent></Dialog>;
 }
