@@ -1,5 +1,5 @@
 import "./crm-contacts.css";
-import MarketingDrafts, { MarketingPermissionSettings } from "@/components/admin/support/MarketingDrafts";
+import MarketingDrafts from "@/components/admin/support/MarketingDrafts";
 import CrmWhatsAppChat, { CrmWhatsAppUnread } from "@/components/admin/support/CrmWhatsAppChat";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
@@ -241,7 +241,6 @@ function FollowupDialog({ contact, onClose }) {
 }
 export default function CrmCustomers() {
   const [marketingOpen,setMarketingOpen]=useState(false);
-  const [permissionOpen,setPermissionOpen]=useState(false);
   const [filters, setFilters] = useState({q:"", status:"", category:"", grade:"", state:"", district:"", source:"", crmState:"active", account:"", order:"", days:"30", lastStatus:"", followup:"", asOf:"", min:"", max:""});
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(false);
@@ -256,8 +255,8 @@ export default function CrmCustomers() {
   const contactAction = useMutation({mutationFn: async () => confirmContact.kind==="delete" ? api.delete("/crm/customers/"+confirmContact.contact.id) : api.post("/crm/customers/"+confirmContact.contact.id+"/stop-contact",{}), onSuccess:()=>{qc.invalidateQueries();setConfirmContact(null);setPage(1);toast.success("Contact updated");},onError:e=>toast.error(apiError(e))});
   const f = filters;
   const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
-    queryKey: ["crm-customers", filters, page, marketingOpen||permissionOpen],
-    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, crm_state:f.crmState, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50, marketing_audience:marketingOpen||permissionOpen||undefined } })).data,
+    queryKey: ["crm-customers", filters, page, marketingOpen],
+    queryFn: async () => (await api.get("/crm/customers", { params: { q:f.q||undefined, contact_status:f.status||undefined, category:f.category||undefined, lead_grade:f.grade||undefined, state:f.state||undefined, district:f.district||undefined, enquiry_source:f.source||undefined, crm_state:f.crmState, account_status:f.account||undefined, order_mode:f.order||undefined, inactive_days:Math.max(1,Math.min(3650,Number(f.days)||30)), last_order_status:f.lastStatus||undefined, followup:f.followup||undefined, as_of:f.asOf||undefined, contact_min:f.min===""?undefined:Math.max(0,Number(f.min)||0), contact_max:f.max===""?undefined:Math.max(0,Number(f.max)||0), page, limit:50, marketing_audience:marketingOpen||undefined } })).data,
     staleTime: 0, placeholderData: previous => previous, refetchOnWindowFocus: "always", refetchInterval: 30000,
   });
   const { data: locations, isError: locationsError, refetch: refetchLocations } = useQuery({
@@ -317,8 +316,6 @@ export default function CrmCustomers() {
       </div>
       <p className="text-xs text-slate-500">Dashboard totals show all accessible contacts; filters affect the table. Due contacts appear first, then overdue, upcoming and unscheduled. Order inactivity uses today in IST; cancelled orders are excluded. Status, Prefix and Name stay fixed while you scroll horizontally.</p>
     </div>
-    {!marketingOpen&&!permissionOpen&&<div className="flex justify-end"><Button type="button" variant="ghost" size="sm" onClick={()=>setPermissionOpen(true)}>Communication settings</Button></div>}
-    {permissionOpen&&!marketingOpen&&<MarketingPermissionSettings contacts={data?.items||[]} loading={isFetching||isLoading||isError} onClose={()=>setPermissionOpen(false)}/>}
     {marketingOpen&&<MarketingDrafts total={data?.total} audience={data?.marketing_audience} filters={f} loading={isFetching||isLoading||isError} contacts={data?.items||[]} onReviewSend={(contact,draft)=>setChatContact({...contact,initialMarketingDraft:draft,draftKey:Date.now()})} onClose={()=>setMarketingOpen(false)}/>}
     <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
       <Table className="crm-directory-table text-xs whitespace-nowrap"><TableHeader><TableRow className="bg-slate-100">{headings.map((x,i)=><TableHead key={x} className={"font-bold whitespace-nowrap "+(i<3?"crm-pinned crm-pinned-"+i:"")}>{x}</TableHead>)}</TableRow></TableHeader><TableBody>
