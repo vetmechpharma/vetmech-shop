@@ -593,7 +593,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             c["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": c["id"]})
     return {"items": items, "total": total, "page": page, "limit": limit,
             "pages": (total + limit - 1) // limit, "counts": counts,
-            "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders},
+            "as_of": as_of.isoformat(), "permissions": {"customers": can_customer, "orders": can_orders, "marketing": admin.get("role") == "super_admin"},
             "order_statuses": sorted(order_statuses), "marketing_audience": audience}
 
 
