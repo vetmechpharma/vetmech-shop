@@ -590,7 +590,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     if marketing_recipients:
         # Intersect the exact CRM filters with delivery permission BEFORE pagination.
         needle = recipient_q.strip().casefold()
-        permitted = []
+        recipient_rows = []
         for c in rows:
             if c["marketing_eligibility"] != "eligible":
                 continue
@@ -598,9 +598,9 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                 "prefix", "contact_name", "company_name", "location", "district", "state", "marketing_phone"))
             if needle and needle not in label.casefold():
                 continue
-            permitted.append({k: c.get(k) for k in ("id", "prefix", "contact_name", "marketing_phone", "district", "state", "category")})
-        total = len(permitted)
-        return {"items": permitted[(page-1)*limit:page*limit], "total": total,
+            recipient_rows.append({k: c.get(k) for k in ("id", "prefix", "contact_name", "marketing_phone", "district", "state", "category")})
+        total = len(recipient_rows)
+        return {"items": recipient_rows[(page-1)*limit:page*limit], "total": total,
                 "page": page, "pages": (total+limit-1)//limit}
     total = len(rows)
     items = rows[(page - 1) * limit:page * limit]
