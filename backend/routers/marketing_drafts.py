@@ -159,3 +159,49 @@ async def record_consent(cid: str, body: ConsentRecord, admin=Depends(require_ma
     await db.marketing_consent.update_one({"_id": number}, {"$set": record}, upsert=True)
     await db.marketing_consent_audit.insert_one(dict(record))
     return record
+
+@router.get("/recipients")
+async def recipients(q: str = Query("", max_length=100), page: int = Query(1, ge=1, le=10000),
+                     admin=Depends(require_marketing)):
+    """List only currently opted-in, unique, non-suppressed CRM contacts."""
+    from collections import Counter
+    from crm_contacts import contact_phones, phone_key, crm_suppression, outreach_blocked
+    from routers.tickets import _crm_directory, _crm_accounts
+    directory = await _crm_directory(await _crm_accounts(), admin)
+    counts = Counter(p for c in directory for p in contact_phones(c))
+    suppression = await crm_suppression(db)
+    permissions = {d["phone"]: d async for d in db.marketing_consent.find({"status": "opted_in"}, {"_id": 0, "phone": 1, "contact_id": 1})}
+    needle = q.strip().casefold()
+    rows = []
+    for c in directory:
+        if outreach_blocked(c, suppression):
+            continue
+        phones = sorted(p for p in contact_phones(c) if counts[p] == 1 and
+                        permissions.get(p, {}).get("contact_id") == c["id"])
+        if not phones:
+            continue
+        phone = phone_key(c.get("phone"))
+        phone = phone if phone in phones else phones[0]
+        label = " ".join(str(c.get(k) or "") for k in ("prefix", "contact_name", "company_name", "district", "state"))
+        if needle and needle not in (label + " " + " ".join(phones)).casefold():
+            continue
+        rows.append({"id": c["id"], "contact_name": c.get("contact_name"), "prefix": c.get("prefix"),
+                     "phone": phone, "marketing_phone": phone, "district": c.get("district"), "state": c.get("state")})
+    rows.sort(key=lambda x: (str(x.get("contact_name") or "").casefold(), x["id"]))
+    total = len(rows)
+    return {"items": rows[(page-1)*50:page*50], "total": total, "pages": (total+49)//50}
+
+@router.get("/consent/{cid}")
+async def permission_status(cid: str, admin=Depends(require_marketing)):
+    from collections import Counter
+    from crm_contacts import contact_phones
+    from routers.tickets import _crm_chat_contact, _crm_directory, _crm_accounts
+    c = await _crm_chat_contact(cid, admin)
+    counts = Counter(p for row in await _crm_directory(await _crm_accounts(), admin) for p in contact_phones(row))
+    result = []
+    for p in sorted(contact_phones(c)):
+        if counts[p] != 1:
+            continue
+        d = await db.marketing_consent.find_one({"_id": p, "contact_id": cid}, {"_id": 0, "status": 1, "updated_at": 1})
+        result.append({"phone": p, "status": (d or {}).get("status", "unknown"), "updated_at": (d or {}).get("updated_at")})
+    return {"items": result}
