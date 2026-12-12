@@ -559,7 +559,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     if marketing_audience:
         phone_counts = Counter(p for c in raw_rows for p in contact_phones(c))
         consent_by_phone = {d["phone"]: d async for d in db.marketing_consent.find({}, {"_id": 0})}
-        audience = {"eligible": 0, "missing_consent": 0, "blocked": 0, "invalid_or_shared": 0}
+        audience = {"eligible": 0, "missing_consent": 0, "blocked": 0, "invalid_or_shared": 0, "reviewable": 0}
         for c in rows:
             phones = sorted(contact_phones(c))
             valid = [p for p in phones if phone_counts[p] == 1]
@@ -574,6 +574,10 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             else:
                 reason = "missing_consent"
             audience[reason] += 1
+            # Planning is independent of dispatch permission; never modify consent records.
+            c["marketing_reviewable"] = reason in {"eligible", "missing_consent"}
+            if c["marketing_reviewable"]:
+                audience["reviewable"] += 1
             c["marketing_eligibility"] = reason
             c["marketing_phone"] = (phone_key(c.get("phone")) if phone_key(c.get("phone")) in permitted_phones
                                     else permitted_phones[0] if permitted_phones else "") if reason == "eligible" else ""
