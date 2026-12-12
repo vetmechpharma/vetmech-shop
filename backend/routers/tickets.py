@@ -479,8 +479,10 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
                    last_order_status: Optional[str] = None, followup: Optional[str] = None,
                    as_of: Optional[date] = None, contact_min: Optional[int] = Query(None, ge=0),
                    contact_max: Optional[int] = Query(None, ge=0),
-                   page: int = 1, limit: int = 50, marketing_audience: bool = False, admin=Depends(require_tickets)):
-    if marketing_audience and admin.get("role") != "super_admin":
+                   page: int = 1, limit: int = 50, marketing_audience: bool = False,
+                   marketing_recipients: bool = False, recipient_q: str = Query("", max_length=100),
+                   admin=Depends(require_tickets)):
+    if (marketing_audience or marketing_recipients) and admin.get("role") != "super_admin":
         raise HTTPException(403, "Marketing audience requires Super Admin")
     today = crm_today()
     as_of = as_of or today
@@ -556,7 +558,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     rows.sort(key=lambda c: (priority[c["followup_status"]],
                              c.get("next_followup_date") or "9999-12-31", str(c["id"])))
     audience = None
-    if marketing_audience:
+    if marketing_audience or marketing_recipients:
         phone_counts = Counter(p for c in raw_rows for p in contact_phones(c))
         consent_by_phone = {d["phone"]: d async for d in db.marketing_consent.find({}, {"_id": 0})}
         audience = {"eligible": 0, "missing_consent": 0, "blocked": 0, "invalid_or_shared": 0, "reviewable": 0}
@@ -585,6 +587,21 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             c["marketing_valid_phones"] = valid if reason != "blocked" else []
             c["marketing_consent"] = [{"phone": p, "status": consent_by_phone.get(p, {}).get("status", "unknown")
                 if consent_by_phone.get(p, {}).get("contact_id") == c["id"] else "unknown"} for p in valid]
+    if marketing_recipients:
+        # Intersect the exact CRM filters with delivery permission BEFORE pagination.
+        needle = recipient_q.strip().casefold()
+        permitted = []
+        for c in rows:
+            if c["marketing_eligibility"] != "eligible":
+                continue
+            label = " ".join(str(c.get(k) or "") for k in (
+                "prefix", "contact_name", "company_name", "location", "district", "state", "marketing_phone"))
+            if needle and needle not in label.casefold():
+                continue
+            permitted.append({k: c.get(k) for k in ("id", "prefix", "contact_name", "marketing_phone", "district", "state", "category")})
+        total = len(permitted)
+        return {"items": permitted[(page-1)*limit:page*limit], "total": total,
+                "page": page, "pages": (total+limit-1)//limit}
     total = len(rows)
     items = rows[(page - 1) * limit:page * limit]
     for c in items:
