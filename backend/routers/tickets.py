@@ -554,7 +554,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
         rows.append(c)
     priority = {"today": 0, "overdue": 1, "upcoming": 2, "none": 3}
     rows.sort(key=lambda c: (priority[c["followup_status"]],
-                             c.get("next_followup_date") or "9999-12-31"))
+                             c.get("next_followup_date") or "9999-12-31", str(c["id"])))
     audience = None
     if marketing_audience:
         phone_counts = Counter(p for c in raw_rows for p in contact_phones(c))
@@ -578,6 +578,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             c["marketing_reviewable"] = reason in {"eligible", "missing_consent"}
             if c["marketing_reviewable"]:
                 audience["reviewable"] += 1
+                c["marketing_review_index"] = audience["reviewable"] - 1
             c["marketing_eligibility"] = reason
             c["marketing_phone"] = (phone_key(c.get("phone")) if phone_key(c.get("phone")) in permitted_phones
                                     else permitted_phones[0] if permitted_phones else "") if reason == "eligible" else ""
