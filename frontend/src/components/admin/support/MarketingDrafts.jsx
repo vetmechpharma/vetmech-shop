@@ -28,7 +28,7 @@ function WhatsAppPreview({text,attachment,previewUrl}){
   </div>;
 }
 
-export default function MarketingDrafts({onClose,onReviewSend}){
+export default function MarketingDrafts({crmFilters={},onClose,onReviewSend}){
   const qc=useQueryClient();
   const [q,setQ]=useState("");
   const [search,setSearch]=useState("");
@@ -38,10 +38,14 @@ export default function MarketingDrafts({onClose,onReviewSend}){
   const [selectedIds,setSelectedIds]=useState([]);
   const [recipientSearch,setRecipientSearch]=useState("");
   const [recipientPage,setRecipientPage]=useState(1);
-  const recipients=useQuery({queryKey:["marketing-recipients",recipientSearch,recipientPage],queryFn:async()=>(await api.get(base+"/recipients",{params:{q:recipientSearch,page:recipientPage}})).data,retry:false,refetchOnWindowFocus:true});
+  const filterKey=JSON.stringify(crmFilters);
+  const [lastFilterKey,setLastFilterKey]=useState(filterKey);
+  const filtersChanged=lastFilterKey!==filterKey;
+  const effectivePage=filtersChanged?1:recipientPage;
+  const recipients=useQuery({queryKey:["marketing-recipients",crmFilters,recipientSearch,effectivePage],queryFn:async()=>(await api.get("/crm/customers",{params:{...crmFilters,marketing_recipients:true,recipient_q:recipientSearch,page:effectivePage,limit:50}})).data,retry:false,refetchOnWindowFocus:true});
   useEffect(()=>{setRecipientId("");},[recipientSearch,recipientPage]);
-  useEffect(()=>{setSelectedIds([]);},[recipientSearch]);
-  const pageRecipients=recipients.isError||recipients.isFetching?[]:recipients.data?.items||[];
+  useEffect(()=>{setSelectedIds([]);setRecipientId("");setRecipientPage(1);setLastFilterKey(filterKey);},[recipientSearch,filterKey]);
+  const pageRecipients=filtersChanged||recipients.isError||recipients.isFetching?[]:recipients.data?.items||[];
   const pageSelected=pageRecipients.length>0&&pageRecipients.every(c=>selectedIds.includes(c.id));
   const editor=useRef(null);
   useEffect(()=>{const timer=setTimeout(()=>{setSearch(q.trim());setPage(1);},250);return ()=>clearTimeout(timer);},[q]);
@@ -74,7 +78,7 @@ export default function MarketingDrafts({onClose,onReviewSend}){
   const products=useQuery({queryKey:["marketing-product-search",search,page],queryFn:async()=>(await api.get(base+"/products",{params:{q:search,page}})).data,retry:false});
   const availableSessions=sessions.data?.items||[];
   const selectedSession=availableSessions.find(v=>v.id===session&&v.configured);
-  const recipient=!recipients.isFetching&&!recipients.isError?recipients.data?.items?.find(c=>c.id===recipientId):null;
+  const recipient=!filtersChanged&&!recipients.isFetching&&!recipients.isError?recipients.data?.items?.find(c=>c.id===recipientId):null;
   const review=useMutation({mutationFn:async()=>{
     if(!recipient||!selectedSession?.connected||(!text.trim()&&!attachment))throw Error("Select one active recipient and a connected CRM session");
     let media=file;
@@ -156,8 +160,9 @@ export default function MarketingDrafts({onClose,onReviewSend}){
           <p className="text-xs text-slate-500">{text.length}/4000 · Review product claims and prices. </p>
           <div className="border rounded-lg p-3 space-y-2">
             <h4 className="font-bold text-sm">Select CRM customers</h4>
+            <p className="text-xs font-medium text-slate-600">Uses all CRM filters above{crmFilters.category?" · "+crmFilters.category:""}{crmFilters.state?" · "+crmFilters.state:""}{crmFilters.district?" · "+crmFilters.district:""}.</p>
             <Input aria-label="Search permitted customers" placeholder="Search customer name, mobile or location" maxLength={100} value={recipientSearch} onChange={e=>{setRecipientSearch(e.target.value);setRecipientPage(1);setRecipientId("");}}/>
-            {recipients.isError?<p className="text-xs text-red-700">{apiError(recipients.error)} <button type="button" className="underline" onClick={()=>recipients.refetch()}>Retry</button></p>:recipients.isFetching?<p className="text-xs text-slate-500">Loading customers…</p>:!(recipients.data?.total)?<p className="text-xs text-slate-600">No matching customers with recorded WhatsApp marketing permission. Record permission in the relevant CRM contact first.</p>:<p className="text-xs text-slate-500">{recipients.data.total} customers available</p>}
+            {recipients.isError?<p className="text-xs text-red-700">{apiError(recipients.error)} <button type="button" className="underline" onClick={()=>recipients.refetch()}>Retry</button></p>:recipients.isFetching?<p className="text-xs text-slate-500">Loading customers…</p>:!(recipients.data?.total)?<p className="text-xs text-slate-600">No customers match the current CRM filters and recorded WhatsApp marketing permission.</p>:<p className="text-xs text-slate-500">{recipients.data.total} customers available</p>}
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Button type="button" size="sm" variant="outline" disabled={!pageRecipients.length||review.isPending} onClick={()=>setSelectedIds(old=>pageSelected?old.filter(id=>!pageRecipients.some(c=>c.id===id)):[...new Set([...old,...pageRecipients.map(c=>c.id)])])}>{pageSelected?"Deselect page":"Select all on page"}</Button>
               <Button type="button" size="sm" variant="ghost" disabled={!selectedIds.length||review.isPending} onClick={()=>{setSelectedIds([]);setRecipientId("");}}>Clear selection</Button>
@@ -166,7 +171,7 @@ export default function MarketingDrafts({onClose,onReviewSend}){
             {!!pageRecipients.length&&<div className="max-h-48 overflow-y-auto border rounded-md divide-y">
               {pageRecipients.map(c=><label key={c.id} className="flex items-center gap-2 p-2 text-sm hover:bg-slate-50"><input type="checkbox" checked={selectedIds.includes(c.id)} disabled={review.isPending} onChange={e=>{const checked=e.target.checked;setSelectedIds(old=>checked?[...new Set([...old,c.id])]:old.filter(id=>id!==c.id));if(!checked&&recipientId===c.id)setRecipientId("");}}/><span className="flex-1">{[c.prefix,c.contact_name].filter(Boolean).join(" ")||"Contact"}</span><span className="text-xs text-slate-600">{c.marketing_phone}</span></label>)}
             </div>}
-            <p className="text-xs text-slate-500">Selection is for planning across pages. Search changes reset the selection. Sending still requires choosing one customer below.</p>
+            <p className="text-xs text-slate-500">Selection is for planning across pages. CRM filter or search changes reset the selection. Sending still requires choosing one customer below.</p>
             <label className="block text-sm font-medium">Individual recipient</label>
             <select aria-label="Choose one recipient" className="border rounded p-2 w-full text-sm" value={recipient?.id||""} disabled={recipients.isFetching||recipients.isError||review.isPending||!recipients.data?.items?.length} onChange={e=>setRecipientId(e.target.value)}><option value="">Select customer…</option>{(recipients.data?.items||[]).map(c=><option key={c.id} value={c.id}>{[c.prefix,c.contact_name].filter(Boolean).join(" ")||"Contact"} · {c.marketing_phone}</option>)}</select>
             {(recipients.data?.pages||0)>1&&<div className="flex items-center justify-between gap-2 text-xs"><Button type="button" variant="outline" size="sm" disabled={recipientPage<=1||recipients.isFetching} onClick={()=>setRecipientPage(p=>p-1)}>Previous</Button><span>Page {recipientPage} / {recipients.data.pages}</span><Button type="button" variant="outline" size="sm" disabled={recipientPage>=recipients.data.pages||recipients.isFetching} onClick={()=>setRecipientPage(p=>p+1)}>Next</Button></div>}
