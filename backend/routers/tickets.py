@@ -16,7 +16,7 @@ from crm_contacts import (phone_key, contact_payload, contact_phones, contact_vi
                           location_matches, location_options, registered_contact, directory_contacts, REGISTERED_PREFIX,
                           crm_suppression, outreach_blocked)
 from routers.customer_360 import permitted
-from crm_enquiries import CONTACT_FORM_TAG
+from crm_enquiries import CONTACT_FORM_TAG, WHATSAPP_CHAT_TAG
 
 router = APIRouter(prefix="/api", tags=["tickets"])
 require_tickets = require_module("tickets")
@@ -458,6 +458,8 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
             order_statuses.add(c["last_order_status"])
         if enquiry_source == "contact_form" and CONTACT_FORM_TAG not in (c.get("tags") or []):
             continue
+        if enquiry_source == "whatsapp_chat" and WHATSAPP_CHAT_TAG not in (c.get("tags") or []):
+            continue
         if customer_type and c.get("customer_type") != customer_type:
             continue
         if search and not any(search in str(c.get(field) or "").casefold() for field in (
@@ -496,7 +498,7 @@ async def list_crm(q: Optional[str] = None, customer_type: Optional[str] = None,
     items = rows[(page - 1) * limit:page * limit]
     for c in items:
         c["ticket_count"] = await db.tickets.count_documents({"customer_id": c["id"]})
-        if CONTACT_FORM_TAG in (c.get("tags") or []):
+        if any(tag in (c.get("tags") or []) for tag in (CONTACT_FORM_TAG, WHATSAPP_CHAT_TAG)):
             c["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": c["id"]})
     return {"items": items, "total": total, "page": page, "limit": limit,
             "pages": (total + limit - 1) // limit, "counts": counts,
@@ -542,7 +544,7 @@ async def get_crm(cid: str, admin=Depends(require_tickets)):
     if outreach_blocked(c, await crm_suppression(db)):
         result.update(do_not_contact=True, crm_state="deleted" if c.get("crm_state") == "deleted" else "inactive", followup_status="none", next_followup_date=None)
     result["crm_followups"] = list(reversed(c.get("crm_followups") or []))
-    result["contact_enquiries"] = await db.enquiries.find({"crm_contact_id": cid}, {"_id": 0, "id": 1, "name": 1, "mobile": 1, "email": 1, "state": 1, "district": 1, "location": 1, "subject": 1, "message": 1, "created_at": 1}).sort("created_at", -1).to_list(100)
+    result["contact_enquiries"] = await db.enquiries.find({"crm_contact_id": cid}, {"_id": 0, "id": 1, "name": 1, "mobile": 1, "email": 1, "state": 1, "district": 1, "location": 1, "category": 1, "source": 1, "subject": 1, "message": 1, "created_at": 1}).sort("created_at", -1).to_list(100)
     result["enquiry_count"] = await db.enquiries.count_documents({"crm_contact_id": cid})
     return result
 

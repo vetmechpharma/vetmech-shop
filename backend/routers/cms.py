@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, Body, Query
+from fastapi import APIRouter, HTTPException, Depends, Body, Query, Request
 from typing import Optional
 
 from db import db, paginate
@@ -6,7 +6,11 @@ from company_profile import company_profile
 from security import require_module, get_current_admin
 from helpers import new_id, now_iso, log_audit, send_email, send_whatsapp
 from routers.catalog import slugify, unique_slug
-from crm_enquiries import enquiry_fields, link_enquiry_contact
+from crm_enquiries import enquiry_fields, link_enquiry_contact, whatsapp_chat_fields, WHATSAPP_CHAT_TAG
+from crm_contacts import phone_key
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlencode
+import hashlib
 from html import escape
 import httpx
 
@@ -278,6 +282,40 @@ async def create_enquiry(body: dict = Body(...)):
     await send_email(db, "admin", f"New Enquiry: {doc['subject']}", safe_html, kind="enquiry")
     doc.pop("_id", None)
     return {"submitted": True}
+
+
+@router.post("/whatsapp/chat-enquiry")
+async def public_whatsapp_chat(request: Request, body: dict = Body(...)):
+    """Save the request, then return a click-to-chat URL for the verified business session.
+    No outbound WhatsApp message is sent by this public endpoint.
+    """
+    try:
+        fields = whatsapp_chat_fields(body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    now = datetime.now(timezone.utc)
+    # Atomic fixed-window throttle. Do not trust visitor-supplied forwarding headers.
+    ip = request.client.host if request and request.client else "unknown"
+    bucket = int(now.timestamp()) // 300
+    for dimension, value, limit in (("ip", ip, 60), ("mobile", fields["mobile"], 5)):
+        key = hashlib.sha256(f"wa-chat:{dimension}:{value}:{bucket}".encode()).hexdigest()
+        entry = await db.public_chat_limits.find_one_and_update(
+            {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": now + timedelta(minutes=10)}},
+            upsert=True, return_document=True)
+        if entry["count"] > limit:
+            raise HTTPException(429, "Too many chat requests. Please try again later.")
+    status = await whatsapp_status(admin=None)
+    number = phone_key(status.get("phone"))
+    if not status.get("configured") or not status.get("connected") or not number:
+        raise HTTPException(503, "WhatsApp chat is temporarily unavailable. Please use our Contact Us page.")
+    doc = {"id": new_id(), **fields, "source": "whatsapp_chat", "read": False, "created_at": now_iso()}
+    try:
+        doc["crm_contact_id"] = await link_enquiry_contact(db, doc, tag=WHATSAPP_CHAT_TAG)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await db.enquiries.insert_one(dict(doc))
+    query = urlencode({"text": "Hello VETMECH, I would like to chat with your team. Enquiry ref: " + doc["id"]})
+    return {"submitted": True, "chat_url": "https://wa.me/91" + number + "?" + query}
 
 
 @router.get("/admin/enquiries")

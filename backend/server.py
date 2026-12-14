@@ -280,6 +280,7 @@ async def startup():
     await db.customers.create_index("mobile")
     await db.customers.create_index("normalized_mobile")
     await db.enquiries.create_index("crm_contact_id")
+    await db.public_chat_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.crm_whatsapp_messages.create_index([("contact_id", 1), ("created_at", -1)])
     await db.crm_whatsapp_messages.create_index([("unread", 1), ("direction", 1), ("created_at", -1)])
     await db.login_attempts.create_index("identifier")
