@@ -3,6 +3,7 @@ import { Outlet } from "react-router-dom";
 import Header from "@/components/corporate/Header";
 import Footer from "@/components/corporate/Footer";
 import SeoGlobals from "./SeoGlobals";
+import FloatingWhatsApp from "./FloatingWhatsApp";
 import "@/components/corporate/corporate.css";
 
 export default function PublicLayout() {
@@ -15,6 +16,7 @@ export default function PublicLayout() {
         <Outlet />
       </main>
       <Footer />
+      <FloatingWhatsApp />
     </div>
   );
 }

@@ -145,7 +145,7 @@ export function WhatsAppSettings() {
           <Input readOnly value={webhookUrl} className="font-mono text-xs bg-slate-50" data-testid="wa-webhook-url" onFocus={(e) => e.target.select()} />
           <Button variant="outline" onClick={() => { navigator.clipboard.writeText(webhookUrl); toast.success("Webhook URL copied"); }} data-testid="wa-webhook-copy">Copy</Button>
         </div>
-        <F label="Webhook Secret (optional — appended as ?token=)" value={form.webhook_token} onChange={(v) => set("webhook_token", v)} data-testid="wa-webhook-token" placeholder="Leave blank for no token check" />
+        <F label="Webhook Secret (required for incoming messages)" value={form.webhook_token} onChange={(v) => set("webhook_token", v)} data-testid="wa-webhook-token" placeholder="Enter a strong secret and copy the updated webhook URL" />
       </div>
 
       <div>

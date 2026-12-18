@@ -305,7 +305,7 @@ export default function CrmCustomers() {
         {choice("grade","Lead grade",[["","All"],...GRADES.map(x=>[x,x])])}
         {choice("state","State",[["","All states"],...stateOptions])}
         {choice("district","District",[["","All districts"],...districtOptions])}
-        {choice("source","Enquiry source",[["","All contacts"],["contact_form","Contact Form Enquiry"]])}
+        {choice("source","Enquiry source",[["","All contacts"],["contact_form","Contact Form Enquiry"],["whatsapp_chat","WhatsApp Chat Enquiry"]])}
         {locationsError&&<div className="text-xs text-red-700">Unable to load locations. <button type="button" className="underline" onClick={()=>refetchLocations()}>Retry</button></div>}
         {canCustomers&&choice("account","Customer 360 account",[["","All"],...ACCOUNT])}
         {canOrders&&choice("order","Order activity",[["","All"],["ordered","Has orders"],["never","No order till date"],["inactive","No order in last N days (incl. never)"],["recent","Ordered in last N days"]])}
@@ -331,7 +331,7 @@ export default function CrmCustomers() {
           {["location","district","state"].map(k=><TableCell key={k}>{c[k]||"—"}</TableCell>)}
           <TableCell><GradeBadge grade={c.lead_grade}/></TableCell>
           {["address","notes"].map(k=><TableCell key={k} className="max-w-[320px] truncate" title={c[k]||""}>{c[k]||"—"}</TableCell>)}
-          <TableCell>{c.tags?.includes("Contact Form Enquiry")?<button type="button" className="rounded bg-blue-100 text-blue-900 px-2 py-1 font-semibold" onClick={()=>setDetailId(c.id)}>Contact Form Enquiry ({c.enquiry_count||0})</button>:orderLabel(c.source)||"—"}</TableCell>
+          <TableCell>{c.tags?.some(tag=>["Contact Form Enquiry","WhatsApp Chat Enquiry"].includes(tag))?<div className="flex gap-1 flex-wrap">{c.tags.filter(tag=>["Contact Form Enquiry","WhatsApp Chat Enquiry"].includes(tag)).map(tag=><button key={tag} type="button" className={"rounded px-2 py-1 font-semibold "+(tag==="WhatsApp Chat Enquiry"?"bg-emerald-100 text-emerald-900":"bg-blue-100 text-blue-900")} onClick={()=>setDetailId(c.id)}>{tag}</button>)}<span className="text-xs text-slate-500">({c.enquiry_count||0})</span></div>:orderLabel(c.source)||"—"}</TableCell>
           <TableCell>{c.contact_status==="Lead"?"—":!c.orders_visible?"Restricted":c.order_count===0?<span className="font-bold text-red-700">No order till date</span>:dateLabel(c.last_order_at)}</TableCell>
           <TableCell className="font-bold">{c.last_order_days==null?"—":c.last_order_days+" days"}</TableCell><TableCell>{c.orders_visible?c.order_count:"—"}</TableCell><TableCell>{orderLabel(c.last_order_status)||"—"}</TableCell>
           <TableCell><Button variant="ghost" size="sm" onClick={()=>setDetailId(c.id)}>{c.contact_count||0}</Button></TableCell><TableCell>{dateLabel(c.last_contact_at)}</TableCell><TableCell>{c.last_contact_outcome||"—"}</TableCell><TableCell><FollowupBadge c={c}/></TableCell>
@@ -377,11 +377,11 @@ function CustomerProfile({ id, onClose, onEdit, onOpenTicket, onChat }) {
             </div>
             <div className="text-sm text-slate-500 mt-3 flex gap-2"><MapPin className="w-4 h-4 flex-shrink-0" />{[c.location, c.district, c.state, c.address].filter(Boolean).join(', ')}</div>{c.notes && <p className="text-sm mt-3 whitespace-pre-wrap">{c.notes}</p>}
 
-            {c.tags?.includes("Contact Form Enquiry")&&<section className="mt-5 border rounded-lg p-3 space-y-3 text-sm">
-              <h4 className="font-bold text-blue-900">Contact Form Enquiry · {c.enquiry_count||0}</h4>
+            {c.tags?.some(tag=>["Contact Form Enquiry","WhatsApp Chat Enquiry"].includes(tag))&&<section className="mt-5 border rounded-lg p-3 space-y-3 text-sm">
+              <h4 className="font-bold text-blue-900">Website enquiries · {c.enquiry_count||0}</h4>
               {(c.contact_enquiries||[]).map(e=><article key={e.id} className="border-t pt-2">
                 <p className="font-semibold">{e.subject||"General enquiry"} · {dateLabel(e.created_at)}</p>
-                <p className="text-xs text-slate-500">{[e.name,e.mobile,e.email,e.location,e.district,e.state].filter(Boolean).join(" · ")}</p>
+                <p className="text-xs text-slate-500">{[e.name,e.category,e.mobile,e.email,e.location,e.district,e.state].filter(Boolean).join(" · ")}</p>
                 <p className="whitespace-pre-wrap break-words mt-1">{e.message}</p>
               </article>)}
               {c.enquiry_count>100&&<p className="text-xs text-slate-500">Showing latest 100 enquiries.</p>}

@@ -18,6 +18,7 @@ from db import db
 from security import require_module
 from helpers import now_iso
 from company_profile import company_profile, COMPANY_CONTACTS
+from catalog_taxonomy import category_parent_ids
 
 router = APIRouter(prefix="/api", tags=["seo"])
 ORG_NAME = "VETMECH PHARMACEUTICALS PRIVATE LIMITED"
@@ -293,8 +294,9 @@ async def seo_render(path: str = Query("/")):
             desc = s.get("meta_description") or s.get("intro") or cat.get("description") or cat["name"]
             canonical = site_url(f"/categories/{slug}")
             crumbs = [{"name": "Home", "path": "/"}, {"name": "Products", "path": "/products"}]
-            if cat.get("parent_id"):
-                par = await db.categories.find_one({"id": cat["parent_id"]}, {"_id": 0, "name": 1, "slug": 1})
+            parents = category_parent_ids(cat)
+            if len(parents) == 1:
+                par = await db.categories.find_one({"id": parents[0]}, {"_id": 0, "name": 1, "slug": 1})
                 if par:
                     crumbs.append({"name": par["name"], "path": f"/categories/{par['slug']}"})
             crumbs.append({"name": cat["name"], "path": f"/categories/{slug}"})

@@ -1,5 +1,5 @@
 import re
-from catalog_taxonomy import validate_subcategory_parent, normalize_assignments
+from catalog_taxonomy import category_parent_ids, normalize_parents, normalize_assignments, assignment_query
 from fastapi import APIRouter, HTTPException, Depends, Query, Body
 from typing import Optional
 
@@ -43,9 +43,11 @@ async def public_category(slug: str):
     cat = await db.categories.find_one({"slug": slug, "active": True}, {"_id": 0})
     if not cat:
         raise HTTPException(status_code=404, detail="Category not found")
-    if cat.get("parent_id"):
-        parent = await db.categories.find_one({"id": cat["parent_id"]}, {"_id": 0, "name": 1, "slug": 1})
-        cat["parent"] = parent
+    parents = category_parent_ids(cat)
+    if parents:
+        cat["parents"] = await db.categories.find({"id": {"$in": parents}}, {"_id": 0, "id": 1, "name": 1, "slug": 1}).to_list(20)
+        if len(parents) == 1:
+            cat["parent"] = next(iter(cat["parents"]), None)
     return cat
 
 
@@ -56,13 +58,13 @@ async def admin_categories(admin=Depends(require_module("categories"))):
 
 @router.post("/admin/categories")
 async def create_category(body: dict = Body(...), admin=Depends(require_module("categories"))):
-    await validate_subcategory_parent(db, body.get("parent_id"))
+    parents = await normalize_parents(db, body)
     if not (body.get("name") or "").strip():
         raise HTTPException(400, "Subcategory name is required")
     doc = {
         "id": new_id(),
         "name": body.get("name", "Untitled"),
-        "parent_id": body.get("parent_id"),
+        **parents,
         "slug": await unique_slug(db.categories, slugify(body.get("slug") or body.get("name"))),
         "description": body.get("description", ""),
         "image": body.get("image", ""),
@@ -85,16 +87,18 @@ async def update_category(cid: str, body: dict = Body(...), admin=Depends(requir
         raise HTTPException(status_code=404, detail="Not found")
     if existing.get("fixed_main"):
         body["legacy_main"] = False
-        if any(key in body and body[key] != existing.get(key) for key in ["name", "parent_id", "slug", "active"]):
+        if any(key in body and body[key] != existing.get(key) for key in ["name", "parent_id", "parent_ids", "slug", "active"]):
             raise HTTPException(400, "The six main animal categories cannot be renamed, moved or disabled")
     else:
-        await validate_subcategory_parent(db, body.get("parent_id", existing.get("parent_id")))
-        if body.get("parent_id", existing.get("parent_id")) != existing.get("parent_id"):
-            if await db.categories.find_one({"parent_id": cid}):
+        parents = await normalize_parents(db, body, existing)
+        removed = set(category_parent_ids(existing)) - set(parents["parent_ids"])
+        if removed:
+            if await db.categories.find_one({"$or": [{"parent_id": cid}, {"parent_ids": cid}]}):
                 raise HTTPException(409, "Reassign child subcategories first")
-            linked = await db.products.find_one({"$or": [{"subcategory_id": cid}, {"subcategory_ids": cid}]})
-            if linked:
-                raise HTTPException(409, "Remove this subcategory from assigned products before moving it")
+            for parent in removed:
+                if await db.products.find_one(assignment_query(parent, existing)):
+                    raise HTTPException(409, "Remove this main category/subcategory combination from assigned products first")
+        body.update(parents)
         body["legacy_main"] = False
     body.pop("fixed_main", None)
     body.pop("id", None)
@@ -113,7 +117,7 @@ async def delete_category(cid: str, admin=Depends(require_module("categories")))
         raise HTTPException(400, "Default main categories cannot be deleted")
     if await db.products.find_one({"$or": [{"category_id": cid}, {"category_ids": cid}, {"subcategory_id": cid}, {"subcategory_ids": cid}]}):
         raise HTTPException(409, "Remove this category from assigned products before deleting it")
-    if await db.categories.find_one({"parent_id": cid}):
+    if await db.categories.find_one({"$or": [{"parent_id": cid}, {"parent_ids": cid}]}):
         raise HTTPException(409, "Reassign child subcategories before deleting this category")
     await db.categories.delete_one({"id": cid})
     await log_audit(db, admin, "delete", "category", cid)
@@ -193,6 +197,7 @@ def build_product(body, existing=None):
         "subcategory_id": body.get("subcategory_id", base.get("subcategory_id")),
         "category_ids": body["category_ids"] if "category_ids" in body else base.get("category_ids", [x for x in [body.get("category_id", base.get("category_id"))] if x]),
         "subcategory_ids": body["subcategory_ids"] if "subcategory_ids" in body else base.get("subcategory_ids", [x for x in [body.get("subcategory_id", base.get("subcategory_id"))] if x]),
+        **({"category_pairs": body.get("category_pairs", base.get("category_pairs"))} if "category_pairs" in body or "category_pairs" in base else {}),
         "image": body.get("image", base.get("image", "")),
         "images": body.get("images", base.get("images", [])),
         "short_description": body.get("short_description", base.get("short_description", "")),
@@ -250,12 +255,31 @@ async def public_products(
 ):
     query = {"active": True}
     ands = []
-    if category:
-        cat = await db.categories.find_one({"slug": category}) or {"id": category}
+    # A shared subcategory must be filtered by an explicit main/subcategory pair.
+    # Old single-slug shop links may also refer to a subcategory directly.
+    active_category = {"active": {"$ne": False}, "legacy_main": {"$ne": True}}
+    async def find_category(value):
+        if not value:
+            return None
+        return await db.categories.find_one({**active_category, "$or": [{"slug": value}, {"id": value}]})
+    cat = await find_category(category)
+    sc = await find_category(subcategory)
+    if (category and not cat) or (subcategory and not sc):
+        ands.append({"id": {"$in": []}})
+    elif cat and not cat.get("fixed_main") and category_parent_ids(cat):
+        if sc:
+            ands.append({"id": {"$in": []}})
+        else:
+            sc, cat = cat, None
+    if cat:
         ands.append({"$or": [{"category_id": cat["id"]}, {"category_ids": cat["id"]}]})
-    if subcategory:
-        sc = await db.categories.find_one({"slug": subcategory}) or {"id": subcategory}
-        ands.append({"$or": [{"subcategory_id": sc["id"]}, {"subcategory_ids": sc["id"]}]})
+    if sc:
+        if sc.get("fixed_main") or (cat and cat["id"] not in category_parent_ids(sc)):
+            ands.append({"id": {"$in": []}})
+        elif cat:
+            ands.append(assignment_query(cat["id"], sc))
+        else:
+            ands.append({"$or": [{"subcategory_id": sc["id"]}, {"subcategory_ids": sc["id"]}]})
     if brand:
         query["brand_id"] = brand
     if badge:

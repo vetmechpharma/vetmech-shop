@@ -85,6 +85,57 @@ async def ensure_animal_categories(db):
     await db.settings.update_one({"id": MIGRATION}, {"$setOnInsert": {"id": MIGRATION, "applied_at": now}}, upsert=True)
 
 
+def category_parent_ids(row):
+    """Legacy categories have only parent_id; keep it as their original parent."""
+    values = row.get("parent_ids") or [row.get("parent_id")]
+    return list(dict.fromkeys(v for v in values if isinstance(v, str) and v and v != "none"))
+
+
+async def normalize_parents(db, body, existing=None):
+    existing = existing or {}
+    if "parent_ids" in body:
+        parents = body["parent_ids"]
+    elif "parent_id" in body:
+        parents = [body["parent_id"]]
+    else:
+        parents = category_parent_ids(existing)
+    if not isinstance(parents, list) or not parents or any(not isinstance(v, str) or not v for v in parents):
+        raise HTTPException(400, "Select at least one main animal category")
+    parents = list(dict.fromkeys(parents))
+    for parent in parents:
+        await validate_subcategory_parent(db, parent)
+    # Keep the original singular parent stable when adding/reordering parents;
+    # old product assignments must never automatically broaden.
+    primary = existing.get("parent_id")
+    if primary not in parents:
+        primary = parents[0]
+    return {"parent_ids": parents, "parent_id": primary}
+
+
+def assignment_query(category_id, subcategory):
+    """Match exact pairs; legacy flat records belong to the original parent only."""
+    sub_id = subcategory["id"]
+    exact = {"category_pairs": {"$elemMatch": {"category_id": category_id, "subcategory_id": sub_id}}}
+    if subcategory.get("parent_id") != category_id:
+        return exact
+    legacy = {"$and": [
+        {"category_pairs": {"$exists": False}},
+        {"$or": [{"category_id": category_id}, {"category_ids": category_id}]},
+        {"$or": [{"subcategory_id": sub_id}, {"subcategory_ids": sub_id}]},
+    ]}
+    return {"$or": [exact, legacy]}
+
+
+def product_pairs(record, categories):
+    """Restore legacy pairs without inferring a Cartesian product."""
+    if "category_pairs" in record:
+        return record.get("category_pairs") or []
+    mains = ids(record, "category_id", "category_ids")
+    return [{"category_id": categories[sub].get("parent_id"), "subcategory_id": sub}
+            for sub in ids(record, "subcategory_id", "subcategory_ids")
+            if sub in categories and categories[sub].get("parent_id") in mains]
+
+
 async def validate_subcategory_parent(db, parent):
     if not parent or parent == "none":
         raise HTTPException(400, "Select one of the six main animal categories. Only subcategories can be created manually.")
@@ -94,21 +145,64 @@ async def validate_subcategory_parent(db, parent):
 
 
 async def normalize_assignments(db, body, existing=None):
-    keys = {"category_id", "category_ids", "subcategory_id", "subcategory_ids"}
+    keys = {"category_id", "category_ids", "subcategory_id", "subcategory_ids", "category_pairs"}
     if not keys.intersection(body):
         return body
-    source = dict(existing or {})
+    existing = existing or {}
+    source = dict(existing)
     source.update(body)
-    # Explicit arrays are authoritative, including empty arrays (clear selection).
-    mains = body.get("category_ids") if "category_ids" in body else ids(source, "category_id", "category_ids")
-    subs = body.get("subcategory_ids") if "subcategory_ids" in body else ids(source, "subcategory_id", "subcategory_ids")
+    mains = body["category_ids"] if "category_ids" in body else ids(source, "category_id", "category_ids")
+    subs = body["subcategory_ids"] if "subcategory_ids" in body else ids(source, "subcategory_id", "subcategory_ids")
     if not isinstance(mains, list) or not isinstance(subs, list) or any(not isinstance(x, str) for x in mains + subs):
         raise HTTPException(400, "Category selections must be lists of IDs")
     mains, subs = list(dict.fromkeys(mains)), list(dict.fromkeys(subs))
     for cid in mains:
         if not await db.categories.find_one({"id": cid, "fixed_main": True}):
             raise HTTPException(400, "Select valid main animal categories")
-    for cid in subs:
-        if not await db.categories.find_one({"id": cid, "parent_id": {"$in": mains}, "fixed_main": {"$ne": True}, "legacy_main": {"$ne": True}}):
-            raise HTTPException(400, "Select subcategories belonging to the selected main categories")
-    return dict(body, category_ids=mains, category_id=next(iter(mains), None), subcategory_ids=subs, subcategory_id=next(iter(subs), None))
+    rows = {}
+    for cid in set(subs) | set(ids(existing, "subcategory_id", "subcategory_ids")):
+        row = await db.categories.find_one({"id": cid, "fixed_main": {"$ne": True}, "legacy_main": {"$ne": True}})
+        if row:
+            rows[cid] = row
+
+    if "category_pairs" in body:
+        pairs = body["category_pairs"]
+        if not isinstance(pairs, list):
+            raise HTTPException(400, "Category pairs must be a list")
+    else:
+        # Old clients can still assign a subcategory with exactly one eligible main.
+        # For an existing product retain its exact assignments instead of widening them.
+        previous = product_pairs(existing, rows)
+        pairs = []
+        for cid in subs:
+            row = rows.get(cid)
+            candidates = [main for main in mains if row and main in category_parent_ids(row)]
+            retained = [p for p in previous if p.get("subcategory_id") == cid and p.get("category_id") in candidates]
+            if retained:
+                pairs.extend(retained)
+            elif len(candidates) == 1:
+                pairs.append({"category_id": candidates[0], "subcategory_id": cid})
+            elif len(candidates) > 1:
+                raise HTTPException(400, "Select the specific main category for each shared subcategory")
+            else:
+                raise HTTPException(400, "Select subcategories belonging to the selected main categories")
+
+    result, seen = [], set()
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            raise HTTPException(400, "Invalid category pair")
+        main, sub = pair.get("category_id"), pair.get("subcategory_id")
+        if not isinstance(main, str) or not isinstance(sub, str) or main not in mains:
+            raise HTTPException(400, "Select valid main/subcategory pairs")
+        if sub not in rows:
+            row = await db.categories.find_one({"id": sub, "fixed_main": {"$ne": True}, "legacy_main": {"$ne": True}})
+            if row:
+                rows[sub] = row
+        if sub not in rows or main not in category_parent_ids(rows[sub]):
+            raise HTTPException(400, "Subcategory is not assigned to that main category")
+        if (main, sub) not in seen:
+            result.append({"category_id": main, "subcategory_id": sub})
+            seen.add((main, sub))
+    subs = list(dict.fromkeys(p["subcategory_id"] for p in result))
+    return dict(body, category_ids=mains, category_id=next(iter(mains), None),
+                subcategory_ids=subs, subcategory_id=next(iter(subs), None), category_pairs=result)

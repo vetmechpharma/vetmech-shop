@@ -42,13 +42,13 @@ export default function CrudManager({ title, subtitle, endpoint, listKey, column
       if (editing) return (await api.put(`${endpoint}/${editing.id}`, payload)).data;
       return (await api.post(endpoint, payload)).data;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: [listKey] }); if(endpoint==="/admin/categories"){qc.invalidateQueries({queryKey:["admin-categories"]});qc.invalidateQueries({queryKey:["all-cats-opts"]});} setOpen(false); toast.success("Saved"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: [listKey] }); if(endpoint==="/admin/categories"){qc.invalidateQueries({queryKey:["admin-categories"]});qc.invalidateQueries({queryKey:["all-cats-opts"]});qc.invalidateQueries({queryKey:["categories"]});qc.invalidateQueries({queryKey:["category"]});qc.invalidateQueries({queryKey:["corporate-portfolio"]});qc.invalidateQueries({queryKey:["products"]});qc.invalidateQueries({queryKey:["cat-products"]});} setOpen(false); toast.success("Saved"); },
     onError: (e) => toast.error(apiError(e)),
   });
 
   const del = useMutation({
     mutationFn: async (id) => (await api.delete(`${endpoint}/${id}`)).data,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: [listKey] }); if(endpoint==="/admin/categories"){qc.invalidateQueries({queryKey:["admin-categories"]});qc.invalidateQueries({queryKey:["all-cats-opts"]});} toast.success("Deleted"); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: [listKey] }); if(endpoint==="/admin/categories"){qc.invalidateQueries({queryKey:["admin-categories"]});qc.invalidateQueries({queryKey:["all-cats-opts"]});qc.invalidateQueries({queryKey:["categories"]});qc.invalidateQueries({queryKey:["corporate-portfolio"]});qc.invalidateQueries({queryKey:["products"]});qc.invalidateQueries({queryKey:["cat-products"]});} toast.success("Deleted"); },
     onError: (e) => toast.error(apiError(e)),
   });
 
@@ -109,6 +109,14 @@ export default function CrudManager({ title, subtitle, endpoint, listKey, column
                     <SelectContent>{(typeof f.options === "function" ? f.options() : f.options).map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
                   </Select>
                 )}
+                {f.type === "checkboxes" && (() => {
+                  const selected = Array.isArray(form[f.name]) ? form[f.name] : f.value ? f.value(form) : [];
+                  const options = typeof f.options === "function" ? f.options() : f.options;
+                  return <fieldset className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-md border p-3" data-testid={`field-${f.name}`}>
+                    {options.map(option => <label key={option.value} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected.includes(option.value)}
+                      onChange={e=>{const next=e.target.checked?[...selected,option.value]:selected.filter(id=>id!==option.value);set(f.name,next);}}/>{option.label}</label>)}
+                  </fieldset>;
+                })()}
                 {f.type === "switch" && (
                   <div className="flex items-center justify-between border border-[#E2E8F0] rounded-md px-3 py-2 mt-6">
                     <Label>{f.label}</Label>

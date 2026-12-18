@@ -1,4 +1,5 @@
-import {ensureDemoTaxonomy,validateDemoAssignments} from "./speciesTaxonomy.mjs";
+import { categoryParentIds } from "../lib/productCategories.mjs";
+import {ensureDemoTaxonomy,validateDemoAssignments,demoProductPairs} from "./speciesTaxonomy.mjs";
 import { addEnvelopeSamples } from "./envelopeSamples.mjs";
 import {customer360} from "./customer360.mjs";
 import { companyAddress } from "../lib/searchAppearance.mjs";
@@ -187,8 +188,17 @@ export function createDemoEngine(storage) {
     } else if (path === "/products" || path === "/admin/products" || path === "/products/by-ids") {
       if (method === "GET") {
         let rows = search(state.products.filter(p => !p.deleted_at&&(admin || p.active !== false)), params.q || params.search);
-        if (params.category || params.category_id) { const id = state.categories.find(c => c.slug === params.category || c.id === (params.category_id||params.category))?.id; rows = rows.filter(p => [p.category_id, p.subcategory_id, ...(p.category_ids || []), ...(p.subcategory_ids || [])].includes(id)); }
-        if(params.subcategory){const sub=state.categories.find(c=>c.id===params.subcategory||c.slug===params.subcategory)?.id;rows=rows.filter(p=>[p.subcategory_id,...(p.subcategory_ids||[])].includes(sub))}
+        const categoryValue=params.category||params.category_id, subValue=params.subcategory;
+        const findCategory=value=>state.categories.find(c=>(c.slug===value||c.id===value)&&(admin||c.active!==false)&&!c.legacy_main);
+        let main=categoryValue?findCategory(categoryValue):null,sub=subValue?findCategory(subValue):null;
+        if((categoryValue&&!main)||(subValue&&!sub))rows=[];
+        if(main&&!main.fixed_main){if(sub)rows=[];else sub=main;main=null;}
+        if(main)rows=rows.filter(p=>[p.category_id,...(p.category_ids||[])].includes(main.id));
+        if(sub){
+          if(sub.fixed_main||(main&&!categoryParentIds(sub).includes(main.id)))rows=[];
+          else if(main)rows=rows.filter(p=>demoProductPairs(p,state.categories).some(pair=>pair.category_id===main.id&&pair.subcategory_id===sub.id));
+          else rows=rows.filter(p=>[p.subcategory_id,...(p.subcategory_ids||[])].includes(sub.id));
+        }
         if (params.brand || params.brand_id) rows = rows.filter(p => p.brand_id === (params.brand_id || params.brand));
         if (params.badge) rows = rows.filter(p => p.badges?.[params.badge]);
         if (params.ids) rows = rows.filter(p => String(params.ids).split(",").includes(p.id));
@@ -271,14 +281,19 @@ export function createDemoEngine(storage) {
     const field = name === "pages" ? "slug" : "id";
     if(name==='categories'&&method!=='GET'){
       const old=state.categories.find(c=>c.id===id);
-      if(old?.fixed_main){if(method==='DELETE'||['name','parent_id','slug','active'].some(k=>Object.hasOwn(body,k)&&body[k]!==old[k]))throw new DemoError(400,'Default main animal categories are protected');body={...body,legacy_main:false};}
+      if(old?.fixed_main){if(method==='DELETE'||['name','parent_id','parent_ids','slug','active'].some(k=>Object.hasOwn(body,k)&&JSON.stringify(body[k])!==JSON.stringify(old[k])))throw new DemoError(400,'Default main animal categories are protected');body={...body,legacy_main:false};}
       else if(method!=='DELETE'){
-        const parent=body.parent_id??old?.parent_id;
-        if(!state.categories.some(c=>c.id===parent&&c.fixed_main))throw new DemoError(400,'Select a main animal category; only subcategories can be created manually');
-        body={...body,fixed_main:false,legacy_main:false};
+        const requested=Object.hasOwn(body,'parent_ids')?body.parent_ids:Object.hasOwn(body,'parent_id')?[body.parent_id]:categoryParentIds(old||{});
+        if(!Array.isArray(requested)||!requested.length||requested.some(parent=>!state.categories.some(c=>c.id===parent&&c.fixed_main)))throw new DemoError(400,'Select at least one main animal category');
+        const parents=[...new Set(requested)];
+        if(old){
+          const removed=categoryParentIds(old).filter(parent=>!parents.includes(parent));
+          if(removed.some(parent=>state.products.some(p=>demoProductPairs(p,state.categories).some(pair=>pair.category_id===parent&&pair.subcategory_id===id)))||(removed.length&&state.categories.some(c=>categoryParentIds(c).includes(id))))throw new DemoError(409,'Remove product assignments and reassign child subcategories first');
+        }
+        body={...body,parent_ids:parents,parent_id:parents.includes(old?.parent_id)?old.parent_id:parents[0],fixed_main:false,legacy_main:false};
       }
-      if(old&&((method==='DELETE')||(body.parent_id&&body.parent_id!==old.parent_id))){
-        if(state.products.some(p=>[p.category_id,...(p.category_ids||[]),p.subcategory_id,...(p.subcategory_ids||[])].includes(id))||state.categories.some(c=>c.parent_id===id))throw new DemoError(409,'Remove product assignments and reassign child subcategories first');
+      if(old&&method==='DELETE'){
+        if(state.products.some(p=>[p.category_id,...(p.category_ids||[]),p.subcategory_id,...(p.subcategory_ids||[])].includes(id))||state.categories.some(c=>categoryParentIds(c).includes(id)))throw new DemoError(409,'Remove product assignments and reassign child subcategories first');
       }
     }
 

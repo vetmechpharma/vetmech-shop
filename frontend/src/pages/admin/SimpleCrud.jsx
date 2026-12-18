@@ -2,6 +2,7 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, mediaUrl } from "@/lib/api";
 import CrudManager from "@/components/admin/CrudManager";
+import { categoryParentIds } from "@/lib/productCategories.mjs";
 import { CUSTOMER_CATEGORIES } from "@/lib/constants";
 
 const Img = (row) => row.image ? <img src={mediaUrl(row.image)} alt="" className="w-10 h-10 object-contain bg-[#F8FAF9] rounded" /> : "—";
@@ -12,7 +13,7 @@ export function AdminCategories() {
   const main=(cats||[]).filter(c=>c.fixed_main);
   const metadata=[{name:"description",label:"Description",type:"textarea",span:2},{name:"image",label:"Category Image",type:"image",span:2},{name:"seo",label:"SEO (title, description, keywords, intro)",type:"seogroup",span:2},{name:"order",label:"Display Order",type:"number"}];
   return <div className="space-y-8"><CrudManager title="Main categories" subtitle="Six fixed animal groups. Products can belong to more than one." endpoint="/admin/categories" listKey="main-categories" listTransform={rows=>rows.filter(c=>c.fixed_main)} allowCreate={false} allowDelete={false} columns={[{key:"name",label:"Name"},{key:"slug",label:"URL"}]} fields={metadata}/>
-    <CrudManager title="Subcategories" subtitle="Create subcategories manually under a main animal group. Legacy categories without a valid parent need reassignment." endpoint="/admin/categories" listKey="sub-categories" listTransform={rows=>rows.filter(c=>!c.fixed_main)} defaults={{active:true,order:0,parent_id:""}} columns={[{key:"name",label:"Name"},{key:"parent_id",label:"Main category",render:r=>main.find(c=>c.id===r.parent_id)?.name||"Needs reassignment"},{key:"active",label:"Active",render:r=>Bool(r.active)}]} fields={[{name:"name",label:"Subcategory Name",type:"text",span:2},{name:"slug",label:"URL Slug (optional)",type:"text"},{name:"parent_id",label:"Main category (required)",type:"select",options:()=>main.map(c=>({value:c.id,label:c.name}))},...metadata,{name:"active",label:"Active",type:"switch"}]}/></div>;
+    <CrudManager title="Subcategories" subtitle="Create one shared subcategory for one or more animal groups. Assign products separately within each group." endpoint="/admin/categories" listKey="sub-categories" listTransform={rows=>rows.filter(c=>!c.fixed_main)} defaults={{active:true,order:0,parent_ids:[]}} columns={[{key:"name",label:"Name"},{key:"parent_ids",label:"Main categories",render:r=>categoryParentIds(r).map(id=>main.find(c=>c.id===id)?.name).filter(Boolean).join(", ")||"Needs reassignment"},{key:"active",label:"Active",render:r=>Bool(r.active)}]} fields={[{name:"name",label:"Subcategory Name",type:"text",span:2},{name:"slug",label:"URL Slug (optional)",type:"text"},{name:"parent_ids",label:"Main categories (select one or more)",type:"checkboxes",span:2,value:categoryParentIds,options:()=>main.map(c=>({value:c.id,label:c.name}))},...metadata,{name:"active",label:"Active",type:"switch"}]}/></div>;
 }
 
 export function AdminBrands() {
