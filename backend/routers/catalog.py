@@ -45,7 +45,7 @@ async def public_category(slug: str):
         raise HTTPException(status_code=404, detail="Category not found")
     parents = category_parent_ids(cat)
     if parents:
-        cat["parents"] = await db.categories.find({"id": {"$in": parents}}, {"_id": 0, "name": 1, "slug": 1}).to_list(20)
+        cat["parents"] = await db.categories.find({"id": {"$in": parents}}, {"_id": 0, "id": 1, "name": 1, "slug": 1}).to_list(20)
         if len(parents) == 1:
             cat["parent"] = next(iter(cat["parents"]), None)
     return cat
