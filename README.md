@@ -114,8 +114,7 @@ rollback tooling remain documented in [the legacy guide](docs/HOMEPAGE_UPDATE.md
 ## Integrations
 
 Configure WhatsApp API URL/key/session and SMTP credentials in Admin. Production
-Registration requires successful WhatsApp OTP delivery; the server returns a delivery
-error if it cannot send the code. Customer login uses mobile number and password.
+Registration defaults to WhatsApp OTP. Customers → Registration settings can allow password-only signup, always pending approval. Login → Forgot password sends a separate ten-minute code only to verified mobile numbers. Other accounts require support. Customer login uses mobile number and password.
 Existing OTP-only customers need a password set through Admin → Customers → Reset Password. Test with an explicit test
 recipient before enabling customer notifications.
 
@@ -124,6 +123,10 @@ host. The existing endpoint is `POST /api/cron/review-reminders`, authenticated
 with `Authorization: Bearer <WEBHOOK_CRON_SECRET>`. The previous schedule was
 daily at 10:00 Asia/Kolkata. Migration does not automatically enable a job that
 sends messages.
+
+## Customer management
+
+Customers → Customer activity shows staff assignment, dated reminders and credit alerts. These are internal reminders only. Credit limits do not prevent checkout. Grading uses lifetime posted invoices of at least ₹100,000 for High value, then at least three non-cancelled orders for Regular. Inactivity uses IST calendar days and excludes never-ordered accounts. Super admins may link duplicate CRM directory entries with the same normalized primary number and undo the link. Orders, ledgers, authentication, consent and chat history stay independent.
 
 ## Checks
 

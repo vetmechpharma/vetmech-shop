@@ -174,6 +174,8 @@ async def create_customer(body: dict = Body(...), admin=Depends(require_module("
 @router.put("/customers/{cid}")
 async def update_customer(cid: str, body: dict = Body(...), admin=Depends(require_module("customers"))):
     password = body.pop("password", None)
+    for field in ("auth_version", "mobile_verified_at", "registration_method", "normalized_mobile"):
+        body.pop(field, None)
     for k in ("id", "_id", "orders", "password_hash", "has_password", "status_label", "frequent_products", "order_count"):
         body.pop(k, None)
     if password:
@@ -189,7 +191,14 @@ async def update_customer(cid: str, body: dict = Body(...), admin=Depends(requir
                                            "$or": [{"normalized_mobile": nm}, {"mobile": {"$regex": nm + "$"}}]})
         if dup:
             raise HTTPException(status_code=409, detail="Another customer already uses this mobile number.")
-    res = await db.customers.update_one({"id": cid}, {"$set": body, "$unset": {"password": ""}})
+    old = await db.customers.find_one({"id": cid}) or {}
+    changed = "mobile" in body and body["mobile"] != old.get("mobile")
+    if changed:
+        body["mobile_verified_at"] = None
+    update = {"$set": body, "$unset": {"password": ""}}
+    if changed or password:
+        update["$inc"] = {"auth_version": 1}
+    res = await db.customers.update_one({"id": cid}, update)
     if not res.matched_count:
         raise HTTPException(status_code=404, detail="Customer not found")
     await log_audit(db, admin, "update", "customer", cid)
@@ -249,7 +258,7 @@ async def delete_customer(cid: str, hard: bool = False, admin=Depends(require_mo
 async def reset_customer_password(cid: str, body: dict = Body(...), admin=Depends(require_module("customers"))):
     pwd = body.get("password")
     validate_customer_password(pwd)
-    res = await db.customers.update_one({"id": cid}, {"$set": {"password_hash": hash_password(pwd)}, "$unset": {"password": ""}})
+    res = await db.customers.update_one({"id": cid}, {"$inc": {"auth_version": 1}, "$set": {"password_hash": hash_password(pwd)}, "$unset": {"password": ""}})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Not found")
     await log_audit(db, admin, "reset_password", "customer", cid)

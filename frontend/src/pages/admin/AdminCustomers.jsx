@@ -1,3 +1,4 @@
+import Relationships from "./Relationships";
 import LoadError from "@/components/LoadError";
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -48,6 +49,7 @@ export default function AdminCustomers() {
         </div>
       </div>
 
+      <Relationships />
       {/* Status tabs */}
       <div className="flex gap-2 mb-4 flex-wrap">
         {[{ value: "all", label: "All" }, ...CUSTOMER_STATUSES].map((s) => (

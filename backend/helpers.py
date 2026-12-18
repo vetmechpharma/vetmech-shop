@@ -177,6 +177,9 @@ async def send_whatsapp(db, to_number, message, kind="generic"):
         "status": "simulated",
         "created_at": now_iso(),
     }
+    confidential = kind in ("otp", "password_reset")
+    if confidential:
+        logged["message"] = "[verification code hidden]"
     if live:
         try:
             async with httpx.AsyncClient(timeout=20) as http:
@@ -192,13 +195,15 @@ async def send_whatsapp(db, to_number, message, kind="generic"):
             else:
                 logged["status"] = "failed"
                 logged["error"] = f"{resp.status_code}: {resp.text[:300]}"
-                logger.warning(f"[WHATSAPP FAIL {resp.status_code} -> {to_number}] {resp.text[:200]}")
+                logger.warning("WhatsApp delivery failed: %s", resp.status_code)
         except Exception as e:
             logged["status"] = "failed"
             logged["error"] = str(e)[:300]
             logger.warning(f"[WHATSAPP ERROR -> {to_number}] {e}")
     else:
-        logger.info(f"[WHATSAPP(sim) -> {to_number}] ({kind}) {message}")
+        logger.info("WhatsApp simulation: %s", kind)
+    if confidential and "error" in logged:
+        logged["error"] = "Verification delivery failed"
     await db.notification_logs.insert_one(dict(logged))
     logged.pop("_id", None)
     return logged

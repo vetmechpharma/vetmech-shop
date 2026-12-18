@@ -337,7 +337,7 @@ async def login_password(body: PasswordLogin):
     if st in BLOCKED:
         raise HTTPException(status_code=403, detail=BLOCKED[st])
     await db.login_attempts.delete_one({"identifier": ident})
-    token = create_token(customer["id"], "customer")
+    token = create_token(customer["id"], "customer", {"auth_version": customer.get("auth_version", 0)})
     customer.pop("_id", None)
     customer.pop("password_hash", None)
     customer.pop("password", None)
