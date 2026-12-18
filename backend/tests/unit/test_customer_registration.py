@@ -178,11 +178,11 @@ async def test_admin_account_validation_and_last_owner_protection(client, databa
 
 @pytest.mark.asyncio
 async def test_notifications_run_after_signup_result(client, database):
-    from fastapi import BackgroundTasks
+    from fastapi import BackgroundTasks, Request
     proof = await grant(client, database)
     tasks = BackgroundTasks()
     auth_routes.send_email.reset_mock()
-    result = await auth_routes.register(auth_routes.Register(**BODY, verification_token=proof), tasks)
+    result = await auth_routes.register(auth_routes.Register(**BODY, verification_token=proof), tasks, Request({"type": "http", "client": ("127.0.0.1", 12345)}))
     assert result["registered"] and await database.customers.count_documents({"mobile": MOBILE}) == 1
     auth_routes.send_email.assert_not_awaited()
     assert len(tasks.tasks) == 1
