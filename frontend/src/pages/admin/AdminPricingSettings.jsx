@@ -33,7 +33,7 @@ export default function AdminPricingSettings() {
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const save = useMutation({
     mutationFn: async () => (await api.put("/admin/pricing/settings", form)).data,
-    onSuccess: (r) => { qc.setQueryData(["pricing-settings"], r); toast.success("Pricing settings saved"); },
+    onSuccess: (r) => { qc.setQueryData(["pricing-settings"], r); qc.invalidateQueries({ queryKey: ["registration-policy"] }); toast.success("Pricing settings saved"); },
     onError: (e) => toast.error(apiError(e)),
   });
 
@@ -49,7 +49,13 @@ export default function AdminPricingSettings() {
       </div>
 
       <div className="bg-white border border-[#E2E8F0] rounded-xl divide-y divide-[#EEF2F1]">
-        <p className="px-5 py-4 text-sm text-slate-600">Customers sign in with mobile number and password. Registration requires a verified mobile OTP and a password.</p>
+        <p className="px-5 py-4 text-sm text-slate-600">Customers always sign in with their mobile number and password. Manage registration verification below.</p>
+        <div className="flex items-start justify-between gap-4 px-5 py-4 bg-slate-50">
+          <div><Label htmlFor="allow-password-registration" className="text-sm font-semibold text-vm-ink">Allow registration without OTP</Label>
+            <p className="text-sm text-slate-600 mt-1">When enabled, customers may skip WhatsApp OTP and register with a password. Unverified registrations always require admin approval, even if automatic approval is enabled.</p>
+          </div>
+          <Switch id="allow-password-registration" checked={form.allow_registration_without_otp === true} onCheckedChange={(v) => set("allow_registration_without_otp", v)} data-testid="pricing-toggle-allow_registration_without_otp" />
+        </div>
         {TOGGLES.map(([key, label]) => (
           <div key={key} className="flex items-center justify-between px-5 py-3.5">
             <Label className="text-sm text-vm-ink pr-4">{label}</Label>

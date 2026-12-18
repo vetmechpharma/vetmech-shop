@@ -189,3 +189,39 @@ async def test_notifications_run_after_signup_result(client, database):
     auth_routes.send_email.side_effect = RuntimeError("SMTP unavailable")
     await tasks()
     auth_routes.send_email.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_password_only_signup_is_explicit_admin_controlled_and_pending(client, database):
+    direct = {**BODY, "registration_mode": "password"}
+    assert client.get("/api/auth/registration-policy").json() == {"allow_without_otp": False}
+    assert client.post("/api/auth/register", json=direct).status_code == 403
+    assert client.put("/api/admin/pricing/settings", json={"allow_registration_without_otp": True}).status_code in (401, 403)
+    await database.admin_users.insert_one({"id": "a1", "role": "super_admin", "active": True})
+    headers = {"Authorization": "Bearer " + create_token("a1", "admin")}
+    settings = "/api/admin/pricing/settings"
+    assert client.put(settings, json={"allow_registration_without_otp": "true"}, headers=headers).status_code == 422
+    assert client.put(settings, json={"allow_registration_without_otp": True, "require_approval": False}, headers=headers).status_code == 200
+    assert client.get("/api/auth/registration-policy").json() == {"allow_without_otp": True}
+    assert client.post("/api/auth/register", json=BODY).status_code == 422
+    assert client.post("/api/auth/register", json={**direct, "password": "short"}).status_code == 400
+    missing_password = {key: val for key, val in direct.items() if key != "password"}
+    assert client.post("/api/auth/register", json=missing_password).status_code == 422
+    response = client.post("/api/auth/register", json=direct)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending"
+    customer = await database.customers.find_one({"mobile": MOBILE})
+    assert customer["registration_method"] == "password_only"
+    assert customer["mobile_verified_at"] is None
+    assert verify_password(PASSWORD, customer["password_hash"])
+    login = client.post("/api/auth/login/password", json={"mobile": MOBILE, "password": PASSWORD})
+    assert login.status_code == 200
+    assert login.json()["status"] == "pending"
+    assert client.post("/api/auth/register", json=direct).status_code == 409
+    otp_mobile = "9000000012"
+    token = await grant(client, database, otp_mobile)
+    verified = client.post("/api/auth/register", json={**BODY, "mobile": otp_mobile, "verification_token": token})
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["status"] == "active"
+    assert client.put(settings, json={"allow_registration_without_otp": False}, headers=headers).status_code == 200
+    assert client.post("/api/auth/register", json={**direct, "mobile": "9000000013"}).status_code == 403

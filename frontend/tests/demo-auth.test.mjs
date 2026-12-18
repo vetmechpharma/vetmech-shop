@@ -70,3 +70,20 @@ test("demo customer deletion moves the record to Deleted and preserves history",
   assert.deepEqual(after.orders, before.orders);
   await assert.rejects(call("/auth/customer/me", {}, "demo-customer:c1", "GET"), error => error.status === 401);
 });
+
+
+test("password-only registration needs admin permission and stays pending", async () => {
+  const call = setup(), direct = { ...details, registration_mode: "password" };
+  assert.equal((await call("/auth/registration-policy", {}, "", "GET")).allow_without_otp, false);
+  await assert.rejects(call("/auth/register", direct), error => error.status === 403);
+  await call("/admin/pricing/settings", { allow_registration_without_otp: true, require_approval: false }, "demo-admin", "PUT");
+  assert.equal((await call("/auth/registration-policy", {}, "", "GET")).allow_without_otp, true);
+  await assert.rejects(call("/auth/register", { ...direct, password: "" }), error => error.status === 400);
+  const result = await call("/auth/register", direct);
+  assert.equal(result.status, "pending");
+  const login = await call("/auth/login/password", { mobile: details.mobile, password: details.password });
+  assert.equal(login.customer.mobile_verified_at, null);
+  assert.equal(login.customer.registration_method, "password_only");
+  await call("/admin/pricing/settings", { allow_registration_without_otp: false }, "demo-admin", "PUT");
+  await assert.rejects(call("/auth/register", { ...direct, mobile: "0000000012" }), error => error.status === 403);
+});

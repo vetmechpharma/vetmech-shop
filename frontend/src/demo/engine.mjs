@@ -150,6 +150,8 @@ export function createDemoEngine(storage) {
       result = copy(state.admin_users[0]);
     } else if (path === "/auth/customer/me") {
       if (!customer) throw new DemoError(401, "Enter the customer demo."); result = cleanCustomer(customer);
+    } else if (path === "/auth/registration-policy") {
+      result = { allow_without_otp: state.settings.pricing_engine.allow_registration_without_otp === true };
     } else if (path === "/auth/otp/request") {
       const mobile = mobileNumber(body.mobile);
       if (state.customers.some(c => c.mobile === mobile)) throw new DemoError(409, "This mobile is already registered. Sign in with your password.");
@@ -177,10 +179,15 @@ export function createDemoEngine(storage) {
       if (!body.name?.trim()) throw new DemoError(400, "Please enter your name");
       if (!CATEGORIES.includes(body.category || "other")) throw new DemoError(400, "Choose a valid customer category");
       if (["doctor", "agency", "medical_shop", "distributor"].includes(body.category) && !body.license_number?.trim()) throw new DemoError(400, "License Number is required for your selected category");
-      if (!record?.verified || record.consumed || !record.token || record.token !== body.verification_token || record.registration_expires <= Date.now()) throw new DemoError(400, "Verify your mobile number with a registration OTP first.");
-      record.consumed = true;
-      const { verification_token, ...details } = copy(body), status = state.settings.pricing_engine.require_approval === false ? "active" : "pending";
-      state.customers.push({ ...details, mobile, id: uid("customer"), status, active: true, addresses: [], created_at: today() });
+      const mode = body.registration_mode ?? "otp", direct = mode === "password";
+      if (!["otp", "password"].includes(mode)) throw new DemoError(422, "Invalid registration mode");
+      if (direct && state.settings.pricing_engine.allow_registration_without_otp !== true) throw new DemoError(403, "Registration without OTP is disabled.");
+      if (!direct) {
+        if (!record?.verified || record.consumed || !record.token || record.token !== body.verification_token || record.registration_expires <= Date.now()) throw new DemoError(400, "Verify your mobile number with a registration OTP first.");
+        record.consumed = true;
+      }
+      const { verification_token, registration_mode, ...details } = copy(body), status = !direct && state.settings.pricing_engine.require_approval === false ? "active" : "pending";
+      state.customers.push({ ...details, mobile, id: uid("customer"), status, active: true, addresses: [], created_at: today(), registration_method: direct ? "password_only" : "otp", mobile_verified_at: direct ? null : new Date().toISOString() });
       result = { registered: true, status, message: status === "pending" ? "Sample registration saved. Approve it in the admin demo." : "Sample account created. You can now sign in with your password." };
     } else if (path === "/health" || path === "/") result = { status: "ok", mode: "demo" };
     else if (parts[0] === "settings" || (parts[0] === "admin" && parts[1] === "settings")) {
@@ -361,7 +368,7 @@ export function createDemoEngine(storage) {
   }
   function pricingApi(method, parts, body) {
     const section = parts[2], id = parts[3];
-    if (section === "settings") { if (method !== "GET") Object.assign(state.settings.pricing_engine, copy(body)); return copy({ ...state.settings.pricing_engine, enable_otp: false, enable_password_login: true }); }
+    if (section === "settings") { if (method !== "GET") Object.assign(state.settings.pricing_engine, copy(body)); return copy({ allow_registration_without_otp: false, ...state.settings.pricing_engine, enable_otp: false, enable_password_login: true }); }
     if (section === "product") {
       const product = get("products", id);
       if (method !== "GET") for (const row of body.prices || []) { state.category_prices = state.category_prices.filter(p => !(p.variant_id === row.variant_id && p.category === row.category)); if (row.rate != null && row.rate !== "") state.category_prices.push({ ...row, rate: Number(row.rate), product_id: id, active: true }); }
