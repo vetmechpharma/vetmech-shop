@@ -1,4 +1,4 @@
-import {assignedIds, productSelection, toggleProductCategory} from "@/lib/productCategories.mjs";
+import {assignedIds, categoryParentIds, productSelection, toggleProductCategory} from "@/lib/productCategories.mjs";
 import LoadError from "@/components/LoadError";
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -162,12 +162,15 @@ export default function AdminProducts() {
       const brand = brands?.find((b) => b.id === form.brand_id);
       const payload = { ...form, brand_name: brand?.name || form.brand_name || "",
         category_ids: selection.category_ids, category_id: selection.category_id,
-        subcategory_ids: selection.subcategory_ids, subcategory_id: selection.subcategory_id };
+        subcategory_ids: selection.subcategory_ids, subcategory_id: selection.subcategory_id, category_pairs: selection.category_pairs };
       const saved = editing
         ? (await api.put(`/admin/products/${editing.id}`, payload)).data
         : (await api.post("/admin/products", payload)).data;
       await persistPricing(saved);
       qc.invalidateQueries({ queryKey: ["admin-products"] });
+      qc.invalidateQueries({ queryKey: ["corporate-portfolio"] });
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["cat-products"] });
       setOpen(false);
       toast.success("Product & pricing saved");
     } catch (e) { toast.error(apiError(e)); }
@@ -234,7 +237,15 @@ export default function AdminProducts() {
                   <SelectContent>{(brands || []).map((b) => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}</SelectContent></Select>
               </div>
               <fieldset className="sm:col-span-2 border rounded-lg p-3"><legend className="font-semibold px-1">Main categories · select all that apply</legend><div className="grid sm:grid-cols-3 gap-3" data-testid="pf-main-categories">{(cats||[]).filter(c=>c.fixed_main).map(c=><label key={c.id} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={productSelection(form,cats||[]).category_ids.includes(c.id)} onChange={()=>setForm(f=>toggleProductCategory(f,cats||[],c.id))} data-testid={`pf-cat-${c.id}`}/>{c.name}</label>)}</div></fieldset>
-              <fieldset className="sm:col-span-2 border rounded-lg p-3"><legend className="font-semibold px-1">Subcategories · select any</legend><p className="text-xs text-slate-500 mb-2">Create subcategories manually in Categories. Only subcategories of the selected animal groups appear here.</p><div className="grid sm:grid-cols-2 gap-3" data-testid="pf-subcategories">{(cats||[]).filter(c=>c.parent_id&&!c.legacy_main&&productSelection(form,cats||[]).category_ids.includes(c.parent_id)).map(c=><label key={c.id} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={productSelection(form,cats||[]).subcategory_ids.includes(c.id)} onChange={()=>setForm(f=>toggleProductCategory(f,cats||[],c.id,true))} data-testid={`pf-sub-${c.id}`}/>{c.name}<small className="text-slate-500">({catName(c.parent_id)})</small></label>)}</div></fieldset>
+              <fieldset className="sm:col-span-2 border rounded-lg p-3"><legend className="font-semibold px-1">Subcategories by main category</legend>
+                <p className="text-xs text-slate-500 mb-3">Select the applicable subcategories separately for each animal group. A shared subcategory can be selected for one group, several groups, or none.</p>
+                <div className="space-y-4" data-testid="pf-subcategories">{(cats||[]).filter(c=>c.fixed_main&&productSelection(form,cats||[]).category_ids.includes(c.id)).map(main=>{
+                  const options=(cats||[]).filter(c=>!c.fixed_main&&!c.legacy_main&&categoryParentIds(c).includes(main.id));
+                  return <div className="rounded-md border p-3" key={main.id}><p className="font-semibold text-sm mb-2">{main.name}</p>
+                    {options.length?<div className="grid sm:grid-cols-2 gap-3">{options.map(sub=><label key={sub.id} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={productSelection(form,cats||[]).category_pairs.some(p=>p.category_id===main.id&&p.subcategory_id===sub.id)} onChange={()=>setForm(f=>toggleProductCategory(f,cats||[],sub.id,true,main.id))} data-testid={`pf-sub-${main.id}-${sub.id}`}/>{sub.name}{sub.active===false&&<small className="text-slate-500">(Inactive)</small>}</label>)}</div>:<p className="text-xs text-slate-500">No subcategories configured for {main.name}.</p>}
+                  </div>;
+                })}</div>{!productSelection(form,cats||[]).category_ids.length&&<p className="text-sm text-slate-500">Select a main category first.</p>}
+              </fieldset>
               {!!(form.legacy_category_ids?.length||form.legacy_subcategory_ids?.length)&&<p className="sm:col-span-2 text-sm text-amber-700">This product had legacy categories. Review its main and subcategory selections; the previous IDs remain in its history.</p>}
               <div className="sm:col-span-2"><Label>Short Description</Label><Textarea value={form.short_description || ""} onChange={(e) => set("short_description", e.target.value)} /></div>
               <div className="flex items-center justify-between sm:col-span-2 border rounded-md px-3 py-2"><Label>Active (visible on site)</Label><Switch checked={!!form.active} onCheckedChange={(v) => set("active", v)} data-testid="pf-active" /></div>

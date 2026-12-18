@@ -53,7 +53,7 @@ export function DesktopProductCategoryMenu({ tree, loading, error, retry }) {
       </div>
       {active && <div className="corp-category-children">
         <Link ref={firstDetail} className="corp-category-view-all" to={categoryPortfolioPath(active.slug)} onClick={close}>View all {active.name} <ArrowUpRight size={16}/></Link>
-        {active.children.map(child => <Link key={child.id} to={categoryPortfolioPath(child.slug)} onClick={close}>{child.name}<ChevronRight size={15}/></Link>)}
+        {active.children.map(child => <Link key={child.id} to={categoryPortfolioPath(child.slug, active.slug)} onClick={close}>{child.name}<ChevronRight size={15}/></Link>)}
       </div>}
     </div>}
   </div>;
@@ -72,7 +72,7 @@ export function MobileProductCategoryMenu({ tree, loading, error, retry, onNavig
           <Link to={categoryPortfolioPath(main.slug)} onClick={onNavigate}>{main.name}</Link>
           {main.children.length > 0 && <button type="button" aria-expanded={selected === main.id} aria-label={`Toggle ${main.name} subcategories`} onClick={() => setSelected(v=>v===main.id?"":main.id)}><ChevronDown size={19}/></button>}
         </div>
-        {selected === main.id && <div className="corp-mobile-category-children">{main.children.map(child => <Link key={child.id} to={categoryPortfolioPath(child.slug)} onClick={onNavigate}>{child.name}<ChevronRight size={15}/></Link>)}</div>}
+        {selected === main.id && <div className="corp-mobile-category-children">{main.children.map(child => <Link key={child.id} to={categoryPortfolioPath(child.slug, main.slug)} onClick={onNavigate}>{child.name}<ChevronRight size={15}/></Link>)}</div>}
       </div>)}
     </div>}
   </div>;

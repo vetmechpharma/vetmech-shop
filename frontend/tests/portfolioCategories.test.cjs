@@ -37,3 +37,31 @@ test("unknown, inactive, orphaned and legacy category selections are invalid", a
   for (const slug of ["missing","hidden","orphan","old"]) assert.equal(resolvePortfolioCategory(slug,tree).valid,false);
   assert.deepEqual(resolvePortfolioCategory("",tree),{category:"",subcategory:"",name:"",valid:true});
 });
+
+test("one shared subcategory appears beneath both main groups and keeps each link qualified", async () => {
+  const { portfolioCategoryTree, resolvePortfolioCategory, categoryPortfolioPath } = await import("../src/lib/portfolioCategories.mjs");
+  const shared = {id:"shared",slug:"feed",name:"Feed",active:true,parent_id:"rum",parent_ids:["rum","poul"]};
+  const tree = portfolioCategoryTree([...categories,shared]);
+  assert.ok(tree.every(main=>main.children.some(x=>x.id==="shared")));
+  assert.equal(categoryPortfolioPath("feed","poultry"),"/categories/feed?main=poultry");
+  assert.deepEqual(resolvePortfolioCategory("feed",tree,"poultry"),{category:"poultry",subcategory:"feed",name:"Poultry / Feed",valid:true});
+  assert.deepEqual(resolvePortfolioCategory("feed",tree,"ruminants"),{category:"ruminants",subcategory:"feed",name:"Ruminants / Feed",valid:true});
+  assert.deepEqual(resolvePortfolioCategory("feed",tree),{category:"",subcategory:"feed",name:"Feed",valid:true});
+  assert.equal(resolvePortfolioCategory("feed",tree,"wrong").valid,false);
+});
+test("product selection is pair-specific; adding a parent never auto-selects it", async () => {
+  const { productSelection, toggleProductCategory } = await import("../src/lib/productCategories.mjs");
+  const shared = {id:"shared",slug:"feed",name:"Feed",active:true,parent_id:"rum",parent_ids:["rum","poul"]};
+  const cats = [...categories,shared];
+  const legacy={category_ids:["rum","poul"],subcategory_ids:["shared"]};
+  let row=productSelection(legacy,cats);
+  assert.deepEqual(row.category_pairs,[{category_id:"rum",subcategory_id:"shared"}]);
+  row=toggleProductCategory(row,cats,"shared",true,"poul");
+  assert.deepEqual(row.category_pairs,[{category_id:"rum",subcategory_id:"shared"},{category_id:"poul",subcategory_id:"shared"}]);
+  row=toggleProductCategory(row,cats,"rum");
+  assert.deepEqual(row.category_pairs,[{category_id:"poul",subcategory_id:"shared"}]);
+  row=toggleProductCategory(row,cats,"rum");
+  assert.deepEqual(row.category_pairs,[{category_id:"poul",subcategory_id:"shared"}]);
+  row=toggleProductCategory(row,cats,"shared",true,"poul");
+  assert.deepEqual(row.subcategory_ids,[]);
+});
