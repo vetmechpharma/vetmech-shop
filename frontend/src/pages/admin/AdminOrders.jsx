@@ -201,6 +201,7 @@ function OrderDetail({ id, action, onClose, onChange }) {
     mutationFn: async () => {
       if(!rows.length || rows.some(r=>!Number.isInteger(Number(r.qty))||Number(r.qty)<1)) throw new Error("Each order needs at least one item with a positive whole quantity");
       if(rows.some(r=>r.selectedMin && (Number(r.qty)<r.selectedMin || (r.selectedMax && Number(r.qty)>r.selectedMax)))) throw new Error("Quantity changed outside the selected offer. Select an eligible offer or clear the rate.");
+      if(rows.some(r=>(r.buy || r.free) && r.rate==="")) throw new Error("Enter a manual rate for the custom offer, or leave Buy and Free blank for automatic pricing.");
       const items = rows.map((r) => ({
         variant_id: r.variant_id, qty: Number(r.qty),
         rate: r.rate === "" ? null : Number(r.rate),
@@ -217,7 +218,7 @@ function OrderDetail({ id, action, onClose, onChange }) {
   const startEdit = async () => {
     setRows((order.items || []).map((l) => {
       const m = /^(\d+)\+(\d+)$/.exec(l.scheme_label || "");
-      return { variant_id: l.variant_id, name: l.product_name, pack: `${l.pack_size} ${l.unit}`, qty: l.qty, rate: l.unit_price ?? "", buy: m ? m[1] : "", free: m ? m[2] : "", oos: !!l.out_of_stock };
+      return { variant_id: l.variant_id, name: l.product_name, pack: `${l.pack_size} ${l.unit}`, qty: l.qty, manual: l.price_source === "manual_admin", rate: l.unit_price ?? "", buy: m ? m[1] : "", free: m ? m[2] : "", oos: !!l.out_of_stock };
     }));
     setUpdatePricing(false);
     setNotifyOos(true);
@@ -234,7 +235,12 @@ function OrderDetail({ id, action, onClose, onChange }) {
     initialized.current=true;
     if(action==="edit" && !order.invoice && order.status!=="cancelled") startEdit();
   });
-  const setRow = (i, k, v) => setRows((rs) => rs.map((r, ri) => ri === i ? { ...r, [k]: v, ...(["rate","buy","free"].includes(k) ? {selectedMin:null,selectedMax:null} : {}) } : r));
+  const setRow = (i,k,v) => setRows(rs=>rs.map((r,ri)=>{
+    if(ri!==i) return r;
+    if(k==="qty" && !r.manual) return {...r,qty:v,rate:"",buy:"",free:"",selectedMin:null,selectedMax:null};
+    if(["rate","buy","free"].includes(k)) return {...r,[k]:v,manual:true,selectedMin:null,selectedMax:null};
+    return {...r,[k]:v};
+  }));
 
   return (
     <Sheet open={!!id} onOpenChange={(v) => !v && onClose()}>
@@ -299,7 +305,7 @@ function OrderDetail({ id, action, onClose, onChange }) {
                         </div>
                         <div className="grid grid-cols-4 gap-2">
                           <div><Label className="text-[10px]">Qty</Label><Input type="number" value={r.qty} onChange={(e) => setRow(i, "qty", e.target.value)} className="h-8" data-testid={`order-qty-${i}`} /></div>
-                          <div><Label className="text-[10px]">Rate ₹</Label><Input type="number" value={r.rate} onChange={(e) => setRow(i, "rate", e.target.value)} className="h-8" data-testid={`order-rate-${i}`} /></div>
+                          <div><Label className="text-[10px]">Rate ₹</Label><Input type="number" placeholder="Auto" value={r.rate} onChange={(e) => setRow(i, "rate", e.target.value)} className="h-8" data-testid={`order-rate-${i}`} /></div>
                           <div><Label className="text-[10px]">Buy</Label><Input type="number" value={r.buy} onChange={(e) => setRow(i, "buy", e.target.value)} className="h-8" data-testid={`order-buy-${i}`} /></div>
                           <div><Label className="text-[10px]">Free</Label><Input type="number" value={r.free} onChange={(e) => setRow(i, "free", e.target.value)} className="h-8" data-testid={`order-free-${i}`} /></div>
                         </div>
@@ -308,7 +314,7 @@ function OrderDetail({ id, action, onClose, onChange }) {
                             <span className="text-[10px] text-slate-400">Available offers:</span>
                             {offers[r.variant_id].map((o) => (
                               <button type="button" key={o.id} data-testid={`order-offer-${i}-${o.id}`} disabled={Number(r.qty)<(o.type==="free_qty"?Math.max(o.buy||0,o.min||0):o.min||o.buy||1)||!!(o.max&&Number(r.qty)>o.max)}
-                                onClick={() => setRows((rs) => rs.map((r2, ri) => ri !== i ? r2 : (o.type === "free_qty" ? { ...r2, buy: o.buy, free: o.free, selectedMin:Math.max(o.buy||0,o.min||0),selectedMax:o.max } : { ...r2, rate: o.special_price, buy: "", free: "",selectedMin:o.min||o.buy||1,selectedMax:o.max })))}
+                                onClick={() => setRows((rs) => rs.map((r2, ri) => ri !== i ? r2 : (o.type === "free_qty" ? { ...r2, manual:false, buy: o.buy, free: o.free, selectedMin:Math.max(o.buy||0,o.min||0),selectedMax:o.max } : { ...r2, manual:false, rate: o.special_price, buy: "", free: "",selectedMin:o.min||o.buy||1,selectedMax:o.max })))}
                                 className="disabled:opacity-40 text-[11px] border border-vm-green/40 text-vm-green rounded-full px-2 py-0.5 hover:bg-vm-green hover:text-white transition-colors">
                                 {o.type === "free_qty" ? `${o.buy}+${o.free} free` : `₹${o.special_price}${o.min ? ` (min ${o.min})` : ""}`}
                               </button>

@@ -105,7 +105,7 @@ def compute_upsell(qty, offer_schemes, current_free, base_rate=None, current_net
             continue
         add = target - qty
         if sc["special_price"] is not None:
-            message = f"Add {add} more to reach {target} at ₹{sc['special_price']:g} per unit"
+            message = f"Add {add} more to reach {target} at ₹{float(sc['special_price']):g} per unit"
         elif sc["free_qty"] > current_free:
             message = f"Add {add} more to reach {target} and get {sc['free_qty']} free ({sc['scheme_label']})"
         else:
@@ -144,10 +144,11 @@ async def price_line(db, product, variant, qty, customer, settings=None):
     upc = variant.get("units_per_case") or 0
     case_schemes = [s for s in offer_schemes if s.get("scheme_type") == "case_price" and s.get("special_price") is not None]
     if upc and case_schemes and qty < upc:
-        cs = min(case_schemes, key=lambda s: s["special_price"])
+        winner = compute_scheme(upc, offer_schemes, pr["rate"])
+        cs = next((s for s in case_schemes if s.get("id") == winner["scheme_id"]), None)
         denom = qty + sc["free_qty"]
         eff_now = (unit_price * qty / denom) if denom else unit_price
-        if cs["special_price"] < eff_now:
+        if cs and cs["special_price"] < eff_now and (not upsell or upsell["target_qty"] != upc):
             case_suggestion = {"case_qty": upc, "case_price": cs["special_price"],
                                "message": f"Order a full case ({upc}) at ₹{cs['special_price']}/unit for the best rate"}
 

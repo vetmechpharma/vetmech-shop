@@ -498,8 +498,11 @@ async def build_priced_lines(items, customer):
                 scheme_label = f"{b}+{f}" if free_qty else None
                 customer_offer = {"scheme_type": "free_qty", "buy_quantity": b, "free_quantity": f, "name": scheme_label}
             elif offer and offer.get("special_price"):
-                unit_price = float(offer["special_price"])
                 mq = int(offer.get("min_quantity") or qty)
+                if qty < mq:
+                    raise HTTPException(400, "Quantity below the selected direct rate minimum")
+                free_qty = 0
+                unit_price = float(offer["special_price"])
                 scheme_label = f"{mq} @ ₹{unit_price}"
                 customer_offer = {"scheme_type": "special_price", "min_quantity": mq, "special_price": unit_price, "name": scheme_label}
             elif free_qty:

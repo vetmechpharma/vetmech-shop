@@ -35,3 +35,17 @@ async def test_cart_line(database):
     for qty,free,unit in [(5,0,120),(44,22,120),(62,41,120),(110,0,65)]:
         line = await price_line(database,{"id":"p"},{"id":"v","selling_price":120},qty,None)
         assert (line["free_qty"],line["unit_price"]) == (free,unit)
+
+
+@pytest.mark.asyncio
+async def test_edit_reprice_and_manual_override(database, client):
+    from routers.orders import build_priced_lines
+    await database.products.insert_one({"id":"p","name":"Sample","variants":[{"id":"v","selling_price":120}]})
+    await database.schemes.insert_many([{**s,"variant_id":"v","active":True} for s in OFFERS])
+    for qty, expected in [(5,0),(9,3),(44,22),(62,41),(110,0)]:
+        row = (await build_priced_lines([{"variant_id":"v","qty":qty}],None))[0]
+        assert row["free_qty"] == expected
+        assert row["unit_price"] == (65 if qty >= 110 else 120)
+    for qty, expected in [(5,0),(9,3)]:
+        row = (await build_priced_lines([{"variant_id":"v","qty":qty,"rate":120,"offer":OFFERS[0]}],None))[0]
+        assert row["free_qty"] == expected
