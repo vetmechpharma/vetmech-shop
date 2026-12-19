@@ -1,3 +1,5 @@
+import { Animal } from "@/components/corporate/Animals";
+import { Photo } from "@/components/corporate/Editorial";
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -60,14 +62,14 @@ export default function CorporateHome() {
       <form role="search" onSubmit={e=>{e.preventDefault();navigate("/products?q="+encodeURIComponent(e.currentTarget.elements.term.value.trim()));}}>
         <Search size={21}/><input aria-label="Search products" name="term" placeholder="Search by product name" required/><button aria-label="Search portfolio"><ArrowRight/></button>
       </form></div>
-      <nav aria-label="Animal categories">{groups.map(g=><Link key={g.id} to={categoryPortfolioPath(g.slug)}>{g.name}<ArrowUpRight size={16}/></Link>)}
+      <nav aria-label="Animal categories">{groups.map(g=><Link key={g.id} to={categoryPortfolioPath(g.slug)}><Animal group={g}/><ArrowUpRight size={16}/></Link>)}
       {!groups.length && <Link to="/products">Browse all products <ArrowUpRight size={16}/></Link>}</nav>
     </div></section>
     <section className="corp-section corp-container"><div className="corp-section-heading"><div><Eyebrow>Product portfolio</Eyebrow><h2>Featured products</h2></div><TextLink to="/products">View all products</TextLink></div>
       {isPending?<div className="corp-product-grid">{[1,2,3,4].map(i=><div key={i} className="corp-product-skeleton"/>)}</div>:isError||!products?.length?<EmptyPortfolio error={isError} retry={refetch}/>:<div className="corp-product-grid">{products.map(product=><PortfolioCard key={product.id} product={product}/>)}</div>}
     </section>
-    <section className="vm-story"><img src={mediaUrl(content.science.image)} loading="lazy" alt=""/><div><Eyebrow>{content.intro.eyebrow}</Eyebrow><h2>{content.intro.title}</h2><p className="vm-brief">{content.intro.text}</p><TextLink to="/about">Our company</TextLink></div></section>
-    <section className="corp-section corp-container"><Eyebrow>Explore VETMECH</Eyebrow><h2>Science and practice</h2>
+    <section className="vm-story"><Photo scene={0}/><div><Eyebrow>{content.intro.eyebrow}</Eyebrow><h2>{content.intro.title}</h2><p className="vm-brief">{content.intro.text}</p><p className="vm-brief">A veterinary practice may need the composition of a particular pack. A distributor may need to check availability across several packs. Our public catalogue and Partner Shop give each a direct way to find those details.</p><TextLink to="/about">Our company</TextLink></div></section>
+    <section className="corp-section corp-container"><Eyebrow>Explore VETMECH</Eyebrow><h2>Science and practice</h2><p className="vm-explain">Follow a product from formulation to distribution, explore the information on its label or open our veterinary calculators for use in the clinic.</p>
       <div className="vm-resources">{[[Microscope,"Research","/research"],[ClipboardCheck,"Quality control","/quality"],[Building2,"Infrastructure","/infrastructure"],[Calculator,"Vet calculators","/calculators"]].map(([Icon,label,to])=><Link key={to} to={to}><Icon size={32} strokeWidth={1.5}/>{label}<ArrowUpRight size={18}/></Link>)}</div>
       {!!news.data?.items?.length && <div className="vm-updates"><TextLink to="/news">Latest news</TextLink>{news.data.items.slice(0,3).map(n=><Link key={n.id} to={"/news/"+n.slug}>{n.title}<ArrowUpRight size={18}/></Link>)}</div>}
     </section>

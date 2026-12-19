@@ -1,3 +1,5 @@
+import { Feature } from "@/components/corporate/Editorial";
+import { PageHero } from "@/components/corporate/Shared";
 import React from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -11,8 +13,9 @@ export function NewsList() {
   return (
     <div>
       <SEO title="News & Articles" description="Latest news and veterinary care articles from VETMECH." />
-      <section className="bg-vm-ink text-white"><div className="vm-container py-14"><h1 className="font-heading text-4xl font-bold tracking-tight">News & Articles</h1><p className="text-slate-300 mt-2">Insights, updates and veterinary care tips</p></div></section>
+      <PageHero eyebrow="Reading room" title="News & articles" description="Company updates, product information and resources for veterinary professionals and trade partners."/>
       <div className="vm-container py-10">
+         {!isLoading && !data?.items?.length && <p>No articles have been published yet.</p>}
         {isLoading ? <div className="grid md:grid-cols-3 gap-6">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-72 rounded-lg" />)}</div> :
           <div className="grid md:grid-cols-3 gap-6">
             {(data?.items || []).map((n) => (
@@ -29,6 +32,7 @@ export function NewsList() {
             ))}
           </div>}
       </div>
+      <Feature scene={1} label="Reading room" title="Looking for product details?" to="/products" action="Explore products"><p>Our articles provide background on animal health and company activities. For a specific formulation, use the product catalogue to check the ingredient list and available pack sizes.</p><p>For a question about a published article, send our team its title and the detail you would like us to clarify.</p></Feature>
     </div>
   );
 }

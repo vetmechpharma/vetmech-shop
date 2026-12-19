@@ -1,3 +1,5 @@
+import { Feature } from "@/components/corporate/Editorial";
+import { PageHero } from "@/components/corporate/Shared";
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiError } from "@/lib/api";
@@ -45,8 +47,9 @@ export default function Careers() {
   return (
     <div>
       <SEO title="Careers" description="Join the VETMECH team. Explore current openings." />
-      <section className="bg-vm-ink text-white"><div className="vm-container py-14"><h1 className="font-heading text-4xl font-bold tracking-tight">Careers at VETMECH</h1><p className="text-slate-300 mt-2">Grow with a company advancing animal health</p></div></section>
+      <PageHero eyebrow="Applying for a role" title="Careers at VETMECH" description="Bring your experience in animal health, customer support or distribution to the veterinary community."/>
       <div className="vm-container py-10 space-y-4 max-w-4xl">
+        
         {(jobs || []).map((j) => (
           <div key={j.id} className="border border-[#E2E8F0] rounded-lg p-5" data-testid={`job-${j.id}`}>
             <div className="flex items-start justify-between flex-wrap gap-3">
@@ -88,6 +91,7 @@ export default function Careers() {
           <Button className="w-full bg-vm-green hover:bg-vm-greenhover" onClick={submit} data-testid="submit-application">Submit Application</Button>
         </DialogContent>
       </Dialog>
+      <Feature scene={0} label="Applying for a role" title="Tell us about your work" to="/contact" action="Contact our team"><p>Choose an opening on this page and review its location and qualifications. In your application, describe the responsibilities you held and the animal health products, practices or territories you worked with.</p><p>If you are starting your career, include relevant training, internships and field experience. Attach an up-to-date résumé with a phone number and email address where our team can reach you.</p></Feature>
     </div>
   );
 }
