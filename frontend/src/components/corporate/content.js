@@ -1,9 +1,9 @@
 import { companyAddress } from "@/lib/searchAppearance.mjs";
 
 export const CORPORATE_DEFAULTS = {
-  hero: { eyebrow: "THE SCIENCE OF ANIMAL HEALTH", title: "For animals.\nFor a better\ntomorrow.", text: "Advancing animal health through purposeful science and a commitment to the lives that depend on us.", image: "/corporate/animal-care.webp" },
+  hero: { eyebrow: "THE SCIENCE OF ANIMAL HEALTH", title: "Animal health,\nevery day.", text: "Veterinary medicines and nutritional supplements for livestock, poultry and companion animals.", image: "/corporate/animal-care.webp" },
   intro: { eyebrow: "A SHARED PURPOSE", title: "Animal health.\nHuman commitment.", text: "Behind every healthy animal is a world of people who care. At VETMECH, we bring veterinary pharmaceuticals, product knowledge and professional partnerships together — with animal health at the centre of everything we do." },
-  science: { title: "Science in focus.\nCare in practice.", text: "Thoughtful formulations. Clear product information. Close collaboration with veterinary professionals. Our approach connects the science of animal health with the realities of everyday care.", image: "/corporate/science.webp" },
+  science: { title: "From research\nto practice.", text: "Explore how we approach veterinary formulations, product information and quality control.", image: "/corporate/science.webp" },
 };
 
 export const SPECIES = [

@@ -14,7 +14,8 @@ DEFAULT_SETTINGS = {
     "enable_price_protection": True,
     "allow_customer_price_override": True,
     "require_approval": True,
-    "enable_otp": False,  # Legacy OTP login is disabled; registration verification is mandatory.
+    "enable_otp": False,  # Legacy OTP login is disabled.
+    "allow_registration_without_otp": False,
     "enable_password_login": True,
     "price_change_behavior": "keep_protected",  # keep_all | reset_all | keep_protected
 }
@@ -38,6 +39,8 @@ async def get_settings(admin=Depends(get_current_admin)):
 async def update_settings(body: dict = Body(...), admin=Depends(require_module("customers"))):
     allowed = set(DEFAULT_SETTINGS.keys())
     clean = {k: v for k, v in body.items() if k in allowed}
+    if "allow_registration_without_otp" in clean and not isinstance(clean["allow_registration_without_otp"], bool):
+        raise HTTPException(status_code=422, detail="Registration without OTP setting must be a boolean.")
     clean.update(enable_otp=False, enable_password_login=True)
     clean["id"] = "pricing_engine"
     clean["updated_at"] = now_iso()

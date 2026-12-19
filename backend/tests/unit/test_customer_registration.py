@@ -5,7 +5,7 @@ from security import create_token, hash_password, verify_password
 
 MOBILE = "9000000011"
 PASSWORD = "Testing@2026"
-BODY = {"name": "Test Doctor", "mobile": MOBILE, "category": "doctor", "license_number": "TEST-001", "password": PASSWORD}
+BODY = {"email":"sample@example.com","whatsapp":"9876543210","address":"12 Sample Street","state":"Tamil Nadu","district":"Tiruppur","pincode":"641601", "name": "Test Doctor", "mobile": MOBILE, "category": "doctor", "license_number": "TEST-001", "password": PASSWORD}
 
 @pytest.fixture(autouse=True)
 def no_notifications(monkeypatch):
@@ -178,14 +178,69 @@ async def test_admin_account_validation_and_last_owner_protection(client, databa
 
 @pytest.mark.asyncio
 async def test_notifications_run_after_signup_result(client, database):
-    from fastapi import BackgroundTasks
+    from fastapi import BackgroundTasks, Request
     proof = await grant(client, database)
     tasks = BackgroundTasks()
     auth_routes.send_email.reset_mock()
-    result = await auth_routes.register(auth_routes.Register(**BODY, verification_token=proof), tasks)
+    result = await auth_routes.register(auth_routes.Register(**BODY, verification_token=proof), tasks, Request({"type": "http", "client": ("127.0.0.1", 12345)}))
     assert result["registered"] and await database.customers.count_documents({"mobile": MOBILE}) == 1
     auth_routes.send_email.assert_not_awaited()
     assert len(tasks.tasks) == 1
     auth_routes.send_email.side_effect = RuntimeError("SMTP unavailable")
     await tasks()
     auth_routes.send_email.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_password_only_signup_is_explicit_admin_controlled_and_pending(client, database):
+    direct = {**BODY, "registration_mode": "password"}
+    assert client.get("/api/auth/registration-policy").json() == {"allow_without_otp": False}
+    assert client.post("/api/auth/register", json=direct).status_code == 403
+    assert client.put("/api/admin/pricing/settings", json={"allow_registration_without_otp": True}).status_code in (401, 403)
+    await database.admin_users.insert_one({"id": "a1", "role": "super_admin", "active": True})
+    headers = {"Authorization": "Bearer " + create_token("a1", "admin")}
+    settings = "/api/admin/pricing/settings"
+    assert client.put(settings, json={"allow_registration_without_otp": "true"}, headers=headers).status_code == 422
+    assert client.put(settings, json={"allow_registration_without_otp": True, "require_approval": False}, headers=headers).status_code == 200
+    assert client.get("/api/auth/registration-policy").json() == {"allow_without_otp": True}
+    assert client.post("/api/auth/register", json=BODY).status_code == 422
+    assert client.post("/api/auth/register", json={**direct, "password": "short"}).status_code == 400
+    missing_password = {key: val for key, val in direct.items() if key != "password"}
+    assert client.post("/api/auth/register", json=missing_password).status_code == 422
+    response = client.post("/api/auth/register", json=direct)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending"
+    customer = await database.customers.find_one({"mobile": MOBILE})
+    assert customer["registration_method"] == "password_only"
+    assert customer["mobile_verified_at"] is None
+    assert verify_password(PASSWORD, customer["password_hash"])
+    login = client.post("/api/auth/login/password", json={"mobile": MOBILE, "password": PASSWORD})
+    assert login.status_code == 200
+    assert login.json()["status"] == "pending"
+    assert client.post("/api/auth/register", json=direct).status_code == 409
+    otp_mobile = "9000000012"
+    token = await grant(client, database, otp_mobile)
+    verified = client.post("/api/auth/register", json={**BODY, "mobile": otp_mobile, "verification_token": token})
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["status"] == "active"
+    assert client.put(settings, json={"allow_registration_without_otp": False}, headers=headers).status_code == 200
+    assert client.post("/api/auth/register", json={**direct, "mobile": "9000000013"}).status_code == 403
+
+
+def test_registration_uses_crm_directory():
+    import json
+    from pathlib import Path
+    crm = Path(__file__).resolve().parents[3] / "frontend/src/lib/indiaDistricts.json"
+    assert auth_routes.DISTRICTS == json.loads(crm.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("field,bad", [("whatsapp","123"),("email","not-an-email"),("address","   "),
+    ("state",""),("district","Mumbai"),("pincode","012345")])
+@pytest.mark.parametrize("mode", ["password","otp"])
+def test_required_contact_fields(client,field,bad,mode):
+    body = {**BODY,"registration_mode":mode,"verification_token":"test"}
+    body.pop(field)
+    for payload in (body,{**body,field:bad}):
+        response = client.post("/api/auth/register",json=payload)
+        assert response.status_code == 422
+        assert isinstance(response.json()["detail"],list)

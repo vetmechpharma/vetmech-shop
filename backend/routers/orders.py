@@ -193,8 +193,11 @@ async def create_order(body: CheckoutBody, request: Request, customer=Depends(ge
     ip = (xff.split(",")[0].strip() if xff else (request.client.host if request.client else ""))
     ua = request.headers.get("user-agent", "")
     browser, os_name, device = _parse_ua(ua)
+    from routers.business import visitor, IST
+    from datetime import datetime as clock
     cm = body.client_meta or {}
     origin = {
+        "visit": visitor(request, clock.now(IST).strftime("%Y-%m")),
         "ip": ip, "user_agent": ua, "browser": browser, "os": os_name, "device": device,
         "location": await _geo_from_ip(ip), "timezone": cm.get("timezone", ""),
         "screen": cm.get("screen", ""), "language": cm.get("language", ""), "captured_at": now_iso(),
@@ -494,12 +497,15 @@ async def build_priced_lines(items, customer):
             scheme_label = None
             if offer and offer.get("buy_quantity") and offer.get("free_quantity"):
                 b, f = int(offer["buy_quantity"]), int(offer["free_quantity"])
-                free_qty = (qty // b) * f if b > 0 else free_qty
-                scheme_label = f"{b}+{f}"
+                free_qty = qty * f // b if qty >= b > 0 and f > 0 else 0
+                scheme_label = f"{b}+{f}" if free_qty else None
                 customer_offer = {"scheme_type": "free_qty", "buy_quantity": b, "free_quantity": f, "name": scheme_label}
             elif offer and offer.get("special_price"):
-                unit_price = float(offer["special_price"])
                 mq = int(offer.get("min_quantity") or qty)
+                if qty < mq:
+                    raise HTTPException(400, "Quantity below the selected direct rate minimum")
+                free_qty = 0
+                unit_price = float(offer["special_price"])
                 scheme_label = f"{mq} @ ₹{unit_price}"
                 customer_offer = {"scheme_type": "special_price", "min_quantity": mq, "special_price": unit_price, "name": scheme_label}
             elif free_qty:

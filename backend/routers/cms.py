@@ -286,7 +286,7 @@ async def create_enquiry(body: dict = Body(...)):
 
 @router.post("/whatsapp/chat-enquiry")
 async def public_whatsapp_chat(request: Request, body: dict = Body(...)):
-    """Save the request, then return a click-to-chat URL for the verified business session.
+    """Save the request and use the session phone or configured send-only business number.
     No outbound WhatsApp message is sent by this public endpoint.
     """
     try:
@@ -306,6 +306,9 @@ async def public_whatsapp_chat(request: Request, body: dict = Body(...)):
             raise HTTPException(429, "Too many chat requests. Please try again later.")
     status = await whatsapp_status(admin=None)
     number = phone_key(status.get("phone"))
+    if status.get("status") == "send_only" and status.get("configured"):
+        settings = await db.settings.find_one({"id": "whatsapp"}, {"sender_number": 1}) or {}
+        number = phone_key(settings.get("sender_number"))
     if not status.get("configured") or not status.get("connected") or not number:
         raise HTTPException(503, "WhatsApp chat is temporarily unavailable. Please use our Contact Us page.")
     doc = {"id": new_id(), **fields, "source": "whatsapp_chat", "read": False, "created_at": now_iso()}

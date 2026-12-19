@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 @router.get("/dashboard")
 async def dashboard(admin=Depends(get_current_admin)):
     today = datetime.now(timezone.utc).date().isoformat()
-    all_orders = await db.orders.find({}, {"_id": 0}).to_list(5000)
+    all_orders = await db.orders.find({}, {k: 1 for k in ("status", "created_at", "customer_id", "customer_name", "customer_mobile", "items.qty", "items.unit_price", "items.product_id", "items.product_name")}).to_list(None)
     by_status = Counter(o.get("status", "new") for o in all_orders)
     today_orders = [o for o in all_orders if str(o.get("created_at", ""))[:10] == today]
     fulfilled_orders = [o for o in all_orders if o.get("status") != "cancelled"]
@@ -174,6 +174,8 @@ async def create_customer(body: dict = Body(...), admin=Depends(require_module("
 @router.put("/customers/{cid}")
 async def update_customer(cid: str, body: dict = Body(...), admin=Depends(require_module("customers"))):
     password = body.pop("password", None)
+    for field in ("auth_version", "mobile_verified_at", "registration_method", "normalized_mobile"):
+        body.pop(field, None)
     for k in ("id", "_id", "orders", "password_hash", "has_password", "status_label", "frequent_products", "order_count"):
         body.pop(k, None)
     if password:
@@ -189,7 +191,14 @@ async def update_customer(cid: str, body: dict = Body(...), admin=Depends(requir
                                            "$or": [{"normalized_mobile": nm}, {"mobile": {"$regex": nm + "$"}}]})
         if dup:
             raise HTTPException(status_code=409, detail="Another customer already uses this mobile number.")
-    res = await db.customers.update_one({"id": cid}, {"$set": body, "$unset": {"password": ""}})
+    old = await db.customers.find_one({"id": cid}) or {}
+    changed = "mobile" in body and body["mobile"] != old.get("mobile")
+    if changed:
+        body["mobile_verified_at"] = None
+    update = {"$set": body, "$unset": {"password": ""}}
+    if changed or password:
+        update["$inc"] = {"auth_version": 1}
+    res = await db.customers.update_one({"id": cid}, update)
     if not res.matched_count:
         raise HTTPException(status_code=404, detail="Customer not found")
     await log_audit(db, admin, "update", "customer", cid)
@@ -249,7 +258,7 @@ async def delete_customer(cid: str, hard: bool = False, admin=Depends(require_mo
 async def reset_customer_password(cid: str, body: dict = Body(...), admin=Depends(require_module("customers"))):
     pwd = body.get("password")
     validate_customer_password(pwd)
-    res = await db.customers.update_one({"id": cid}, {"$set": {"password_hash": hash_password(pwd)}, "$unset": {"password": ""}})
+    res = await db.customers.update_one({"id": cid}, {"$inc": {"auth_version": 1}, "$set": {"password_hash": hash_password(pwd)}, "$unset": {"password": ""}})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Not found")
     await log_audit(db, admin, "reset_password", "customer", cid)
@@ -367,14 +376,16 @@ async def notifications(channel: Optional[str] = None, page: int = 1, limit: int
 # =============== REPORTS ===============
 @router.get("/reports/summary")
 async def reports_summary(admin=Depends(require_module("reports"))):
-    orders = await db.orders.find({}, {"_id": 0}).to_list(5000)
-    total_value = sum(sum((l.get("unit_price") or 0) * l.get("qty", 0) for l in o.get("items", [])) for o in orders)
+    count = 0
+    total_value = 0
     reorder_counter = Counter()
-    for o in orders:
-        for l in o.get("items", []):
-            reorder_counter[l["product_name"]] += 1
+    async for o in db.orders.find({"status": {"$ne": "cancelled"}}, {"items": 1}):
+        count += 1
+        for l in o.get("items") or []:
+            total_value += (l.get("unit_price") or 0) * (l.get("qty") or 0)
+            reorder_counter[l.get("product_name") or "Unknown"] += 1
     return {
-        "total_orders": len(orders),
+        "total_orders": count,
         "total_value": round(total_value, 2),
         "most_reordered": [{"name": n, "count": c} for n, c in reorder_counter.most_common(10)],
     }

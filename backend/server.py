@@ -27,7 +27,8 @@ from security import get_current_admin, require_module
 from seed_data import run_seed
 from seed_tickets import run_seed_tickets
 from routers import auth_routes, catalog, orders, cms, admin_routes, tickets, quotations, pricing, seo, ledger, pending_routes
-from routers import customer_360
+from routers import business
+from routers import recovery, relationships, customer_360, wpp_bridge, marketing_drafts
 from pending_items import backfill_pending_items
 from company_profile import remove_sample_company_address, install_company_contacts
 
@@ -255,6 +256,7 @@ app.include_router(catalog.router)
 app.include_router(orders.router)
 app.include_router(cms.router)
 app.include_router(admin_routes.router)
+app.include_router(business.router)
 app.include_router(tickets.router)
 app.include_router(quotations.router)
 app.include_router(pricing.router)
@@ -262,6 +264,10 @@ app.include_router(seo.router)
 app.include_router(ledger.router)
 app.include_router(pending_routes.router)
 app.include_router(customer_360.router)
+app.include_router(recovery.router)
+app.include_router(relationships.router)
+app.include_router(wpp_bridge.router)
+app.include_router(marketing_drafts.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -280,7 +286,14 @@ async def startup():
     await db.customers.create_index("mobile")
     await db.customers.create_index("normalized_mobile")
     await db.enquiries.create_index("crm_contact_id")
+    await db.shop_visits.create_index("expires_at", expireAfterSeconds=0)
+    await db.shop_visits.create_index("month")
+    await db.orders.create_index("created_at")
     await db.public_chat_limits.create_index("expires_at", expireAfterSeconds=0)
+    await db.password_resets.create_index("expires_at", expireAfterSeconds=0)
+    await db.relationships.create_index("due")
+    await db.registration_limits.create_index("expires_at", expireAfterSeconds=0)
+    await db.registration_locks.create_index("expires_at", expireAfterSeconds=0)
     await db.crm_whatsapp_messages.create_index([("contact_id", 1), ("created_at", -1)])
     await db.crm_whatsapp_messages.create_index([("unread", 1), ("direction", 1), ("created_at", -1)])
     await db.login_attempts.create_index("identifier")

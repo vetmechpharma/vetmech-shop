@@ -1,3 +1,4 @@
+import Relationships from "./Relationships";
 import LoadError from "@/components/LoadError";
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -41,12 +42,14 @@ export default function AdminCustomers() {
     <div>
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div><h1 className="font-heading text-2xl font-bold text-vm-ink">Customers</h1><p className="text-slate-500 text-sm">Registrations, approvals & accounts{pending?.count ? ` · ${pending.count} pending approval` : ""}</p></div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" asChild><Link to="/admin/pricing-settings">Registration settings</Link></Button>
           <Button variant="outline" size="sm" onClick={() => exportRows((data?.items || []).filter(c=>!c.do_not_contact).map((c) => ({ Name: c.name, Company: c.company_name, Mobile: c.mobile, Category: c.category, Status: c.status_label, Orders: c.order_count })), "vetmech-customers", "csv")}>Export CSV</Button>
           <Button size="sm" className="bg-vm-green hover:bg-vm-greenhover" onClick={() => setAddOpen(true)} data-testid="add-customer-btn"><Plus className="w-4 h-4 mr-1" /> Add Customer</Button>
         </div>
       </div>
 
+      <Relationships />
       {/* Status tabs */}
       <div className="flex gap-2 mb-4 flex-wrap">
         {[{ value: "all", label: "All" }, ...CUSTOMER_STATUSES].map((s) => (
@@ -75,12 +78,12 @@ export default function AdminCustomers() {
                   <TableRow key={c.id} className={c.do_not_contact?"bg-red-100":""} data-testid={`customer-row-${c.id}`}>
                     <TableCell className="font-medium text-vm-ink"><Link className="hover:text-vm-green" to={`/admin/customers/${encodeURIComponent(c.id)}/360`}>{c.prefix} {c.name}</Link></TableCell>
                     <TableCell className="text-sm">{c.company_name || "—"}</TableCell>
-                    <TableCell className="text-sm">{c.mobile}</TableCell>
+                    <TableCell className="text-sm">{c.mobile}{c.registration_method === "password_only" && <span className="block text-xs text-amber-800 font-semibold">Mobile unverified</span>}</TableCell>
                     <TableCell className="text-sm">{CUSTOMER_CATEGORIES.find((x) => x.value === c.category)?.label}</TableCell>
                     <TableCell><span className={`text-xs px-2 py-0.5 rounded ${sm.color}`}>{sm.label}</span>{c.do_not_contact&&<span className="ml-2 text-xs text-red-800 font-bold">DO NOT CONTACT</span>}</TableCell>
                     <TableCell className="text-center">{c.order_count}</TableCell>
                     <TableCell className="text-right whitespace-nowrap">
-                      {c.status === "pending" && <StatusBtn cid={c.id} action="approve" invalidate={invalidate} icon={Check} cls="text-green-600" title="Approve" />}
+                      {c.status === "pending" && <StatusBtn cid={c.id} action="approve" invalidate={invalidate} icon={Check} cls="text-green-600" title={c.registration_method === "password_only" ? "Approve unverified registration after reviewing customer details" : "Approve"} />}
                       {c.status === "pending" && <StatusBtn cid={c.id} action="reject" invalidate={invalidate} icon={X} cls="text-red-500" title="Reject" />}
                       {c.status === "active" && <StatusBtn cid={c.id} action="suspend" invalidate={invalidate} icon={Ban} cls="text-amber-600" title="Suspend" />}
                       {(c.status === "suspended" || c.status === "rejected") && <StatusBtn cid={c.id} action="reactivate" invalidate={invalidate} icon={RotateCw} cls="text-green-600" title="Reactivate" />}

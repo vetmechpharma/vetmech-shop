@@ -197,7 +197,20 @@ def registered_contact(account):
 def directory_contacts(stored, accounts, include_registered):
     """Existing CRM rows win; add only unmatched registered accounts for authorized staff."""
     covered = set()
+    stored = list(stored)
+    primary = {r.get("id"): dict(r) for r in stored if not r.get("merged_into")}
+    hidden = set()
+    for row in stored:
+        target = primary.get(row.get("merged_into"))
+        if target and phone_key(row.get("phone")) and phone_key(row["phone"]) == phone_key(target.get("phone")) and target.get("crm_state") not in ("deleted", "inactive"):
+            for field in ("state", "district", "location", "company_name", "email"):
+                if not target.get(field) and row.get(field):
+                    target[field] = row[field]
+            hidden.add(row["id"])
     for raw in stored:
+        if raw.get("id") in hidden:
+            continue
+        raw = primary.get(raw.get("id"), raw)
         account, _ = match_account(raw, accounts)
         for number in contact_phones(raw):
             covered.update(a["id"] for a in accounts.get(number, []) if a.get("id"))

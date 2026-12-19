@@ -1,3 +1,6 @@
+import { useEffect as useVisitEffect } from "react";
+import { useLocation as useVisitLocation } from "react-router-dom";
+import { api as visitApi } from "@/lib/api";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import ScrollToTop from "@/components/ScrollToTop";
@@ -72,6 +75,7 @@ function App() {
       <Toaster position="top-center" richColors closeButton />
       <BrowserRouter>
         <ScrollToTop />
+        <ShopVisit />
         <AdminAuthProvider>
           <AuthProvider>
             <CartProvider>
@@ -181,3 +185,20 @@ function App() {
 }
 
 export default App;
+
+let lastVisit = "";
+function ShopVisit() {
+  const {pathname, search} = useVisitLocation();
+  useVisitEffect(() => {
+    if (pathname.startsWith("/admin") || navigator.doNotTrack === "1" || navigator.globalPrivacyControl || process.env.REACT_APP_DEMO_MODE === "true") return;
+    try { if (localStorage.getItem("vm_no_analytics")) return; } catch { return; }
+    const period = new Date(Date.now()+19800000).toISOString().slice(0,7);
+    const params = new URLSearchParams(search);
+    const tag = params.get("utm_source") === "whatsapp" ? params.get("utm_campaign") || "" : "";
+    const campaign = /^[a-zA-Z0-9_-]{1,60}$/.test(tag) ? tag : "";
+    if (lastVisit === period && !campaign) return;
+    lastVisit = period;
+    visitApi.post("/shop/visit", {campaign}).catch(() => { lastVisit = ""; });
+  }, [pathname, search]);
+  return null;
+}

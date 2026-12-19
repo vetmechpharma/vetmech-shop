@@ -90,6 +90,6 @@ export default function ProductProfile() {
       </div></section>}
     </article>
     <Dialog open={zoom} onOpenChange={setZoom}><DialogContent className="pp-image-dialog"><DialogTitle>{p.name}</DialogTitle><DialogDescription>Product image {imageIndex + 1} of {images.length}</DialogDescription>{image && <img src={mediaUrl(image)} alt={`${p.name} — enlarged product image`}/>}<div className="pp-lightbox-controls">{images.length > 1 && <><button onClick={() => setImageIndex(index => (index - 1 + images.length) % images.length)} aria-label="Previous product image"><ArrowLeft size={20}/></button><span>{imageIndex + 1} / {images.length}</span><button onClick={() => setImageIndex(index => (index + 1) % images.length)} aria-label="Next product image"><ArrowRight size={20}/></button></>}</div></DialogContent></Dialog>
-    <Partnership/>
+    <section className="corp-container vm-help"><h2>Questions about {p.name}?</h2><p>For help identifying a pack, share the strength and pack size printed on the label. For a batch enquiry, also include the batch number and expiry date. For treatment decisions, consult the veterinarian caring for your animal.</p><TextLink to="/contact">Contact product support</TextLink></section><Partnership/>
   </>;
 }

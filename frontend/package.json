@@ -67,6 +67,7 @@
   "scripts": {
     "start": "craco start",
     "build": "craco build",
+    "postbuild": "node scripts/check-registration.cjs",
     "test": "craco test",
     "test:smoke": "node --test tests/*.test.cjs",
     "start:local": "REACT_APP_BACKEND_URL=http://localhost:8010 craco start",

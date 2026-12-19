@@ -114,6 +114,8 @@ async def get_current_customer(request: Request) -> dict:
     cust = await db.customers.find_one({"id": payload["sub"]}, {"_id": 0})
     if not cust:
         raise HTTPException(status_code=401, detail="Customer account not found")
+    if payload.get("auth_version", 0) != cust.get("auth_version", 0):
+        raise HTTPException(401, "Please sign in again")
     if resolved_status(cust) in CUSTOMER_BLOCKED_STATUSES:
         raise HTTPException(status_code=403, detail="Your account is not active. Please contact support.")
     cust.pop("password_hash", None)
