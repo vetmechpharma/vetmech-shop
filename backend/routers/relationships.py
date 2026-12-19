@@ -64,10 +64,13 @@ async def book(cid: str = "", admin=Depends(access)):
     async for c in db.customers.find(query, {"id": 1, "mobile": 1, "whatsapp": 1, "name": 1, "registration_method": 1, "mobile_verified_at": 1, "status": 1}):
         k = c["id"]
         p = plans.get(k, {})
-        days = (today - date.fromisoformat(last[k])).days if last.get(k) else None
+        try:
+            days = (today - date.fromisoformat(last[k])).days if last.get(k) else None
+        except ValueError:
+            days = None
         credit = p.get("credit")
         items.append({"id": k, "name": c.get("name"), "mobile": c.get("mobile"), "status": c.get("status"),
-            "unverified": c.get("registration_method") == "password_only" and not c.get("mobile_verified_at"),
+            "unverified": not bool(c.get("mobile_verified_at")),
             "blocked": outreach_blocked(c, suppressed), "owner": p.get("owner", ""), "due": p.get("due"),
             "note": p.get("note", ""), "credit": credit, "outstanding": max(0, balances[k]),
             "over": credit is not None and balances[k] > credit,

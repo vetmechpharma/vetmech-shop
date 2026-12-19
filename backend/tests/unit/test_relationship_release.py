@@ -86,6 +86,9 @@ async def test_registration_to_order(client, database, monkeypatch):
     approve = client.post("/api/admin/customers/"+login["customer"]["id"]+"/approve",headers={"Authorization":"Bearer "+create_token("owner","admin")})
     assert approve.status_code==200
     admin_routes.send_whatsapp.assert_awaited_once()
+    # An approved account still needs a price. The listed MRP alone is insufficient.
+    assert client.post("/api/orders",headers=h,json=payload).status_code==400
+    await database.category_prices.insert_one({"variant_id":"v1","category":"farm","active":True,"rate":80})
     result = client.post("/api/orders",headers=h,json=payload)
     assert result.status_code==200, result.text
     assert result.json()["customer_id"]==login["customer"]["id"]
