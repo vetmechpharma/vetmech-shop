@@ -9,13 +9,13 @@ import Brand from "./Brand";
 import SearchModal from "@/components/public/SearchModal";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 
-const NAV = [["Our company", "/about"], ["Products", "/products"], ["Our approach", "/research"], ["Calculators", "/calculators"], ["Resources", "/news"], ["Contact", "/contact"]];
+const NAV = [["About us", "/about"], ["Products", "/products"], ["Research", "/research"], ["Calculators", "/calculators"], ["News", "/news"], ["Contact", "/contact"]];
 export default function Header() {
   const [menu, setMenu] = useState(false), [search, setSearch] = useState(false);
   const categories = useQuery({ queryKey: ["categories"], queryFn: async () => (await api.get("/categories")).data });
   const categoryProps = { tree: portfolioCategoryTree(categories.data || []), loading: categories.isPending, error: categories.isError, retry: categories.refetch };
   return <>
-    <div className="corp-utility"><div className="corp-container"><span>VETMECH PHARMACEUTICALS PRIVATE LIMITED</span><Link to="/contact">A partnership with purpose <ArrowUpRight size={12}/></Link></div></div>
+    <div className="corp-utility"><div className="corp-container"><span>VETMECH PHARMACEUTICALS PRIVATE LIMITED</span><nav aria-label="Company links"><Link to="/quality">Quality</Link><Link to="/infrastructure">Infrastructure</Link><Link to="/gallery">Gallery</Link><Link to="/careers">Careers</Link><Link to="/account">Partner account <ArrowUpRight size={14}/></Link></nav></div></div>
     <header className="corp-header"><div className="corp-container corp-header-inner"><Brand/>
       <nav className="corp-desktop-nav" aria-label="Main navigation">{NAV.map(([label, to]) => to === "/products" ? <DesktopProductCategoryMenu key={to} {...categoryProps}/> : <NavLink to={to} key={to}>{label}</NavLink>)}</nav>
       <div className="corp-header-actions"><button className="corp-icon-button" onClick={() => setSearch(true)} aria-label="Search our portfolio" data-testid="corporate-search"><Search size={20}/></button><Link to="/shop" className="corp-shop-link" data-testid="partner-shop-link">ORDER NOW <ArrowUpRight size={16}/></Link>
