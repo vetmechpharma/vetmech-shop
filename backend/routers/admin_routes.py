@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 @router.get("/dashboard")
 async def dashboard(admin=Depends(get_current_admin)):
     today = datetime.now(timezone.utc).date().isoformat()
-    all_orders = await db.orders.find({}, {"_id": 0}).to_list(5000)
+    all_orders = await db.orders.find({}, {k: 1 for k in ("status", "created_at", "customer_id", "customer_name", "customer_mobile", "items.qty", "items.unit_price", "items.product_id", "items.product_name")}).to_list(None)
     by_status = Counter(o.get("status", "new") for o in all_orders)
     today_orders = [o for o in all_orders if str(o.get("created_at", ""))[:10] == today]
     fulfilled_orders = [o for o in all_orders if o.get("status") != "cancelled"]
@@ -376,14 +376,16 @@ async def notifications(channel: Optional[str] = None, page: int = 1, limit: int
 # =============== REPORTS ===============
 @router.get("/reports/summary")
 async def reports_summary(admin=Depends(require_module("reports"))):
-    orders = await db.orders.find({}, {"_id": 0}).to_list(5000)
-    total_value = sum(sum((l.get("unit_price") or 0) * l.get("qty", 0) for l in o.get("items", [])) for o in orders)
+    count = 0
+    total_value = 0
     reorder_counter = Counter()
-    for o in orders:
-        for l in o.get("items", []):
-            reorder_counter[l["product_name"]] += 1
+    async for o in db.orders.find({"status": {"$ne": "cancelled"}}, {"items": 1}):
+        count += 1
+        for l in o.get("items") or []:
+            total_value += (l.get("unit_price") or 0) * (l.get("qty") or 0)
+            reorder_counter[l.get("product_name") or "Unknown"] += 1
     return {
-        "total_orders": len(orders),
+        "total_orders": count,
         "total_value": round(total_value, 2),
         "most_reordered": [{"name": n, "count": c} for n, c in reorder_counter.most_common(10)],
     }

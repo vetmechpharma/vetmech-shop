@@ -193,8 +193,11 @@ async def create_order(body: CheckoutBody, request: Request, customer=Depends(ge
     ip = (xff.split(",")[0].strip() if xff else (request.client.host if request.client else ""))
     ua = request.headers.get("user-agent", "")
     browser, os_name, device = _parse_ua(ua)
+    from routers.business import visitor, IST
+    from datetime import datetime as clock
     cm = body.client_meta or {}
     origin = {
+        "visit": visitor(request, clock.now(IST).strftime("%Y-%m")),
         "ip": ip, "user_agent": ua, "browser": browser, "os": os_name, "device": device,
         "location": await _geo_from_ip(ip), "timezone": cm.get("timezone", ""),
         "screen": cm.get("screen", ""), "language": cm.get("language", ""), "captured_at": now_iso(),

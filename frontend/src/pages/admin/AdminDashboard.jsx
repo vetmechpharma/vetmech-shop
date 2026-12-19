@@ -46,7 +46,7 @@ export default function AdminDashboard() {
         {d.top_customers?.length ? d.top_customers.map((customer, index) => <div key={index} className="vm-admin-customer-row"><span><i>{String(index + 1).padStart(2, "0")}</i>{customer.name}</span><strong>{customer.orders} {customer.orders === 1 ? "order" : "orders"}</strong></div>) : <Empty />}
       </Panel>
     </div>
-    <nav className="vm-admin-quicklinks" aria-label="Quick actions">{can("products") && <Link to="/admin/products"><Package size={15} /> Product catalogue <ArrowUpRight size={14} /></Link>}{can("customers") && <Link to="/admin/customers"><UserCheck size={15} /> Review customers <ArrowUpRight size={14} /></Link>}{can("quotations") && <Link to="/admin/quotations/new"><Plus size={15} /> New quotation <ArrowUpRight size={14} /></Link>}</nav>
+    <nav className="vm-admin-quicklinks" aria-label="Quick actions">{can("reports") && <Link to="/admin/reports">Business analytics <ArrowUpRight size={15} /></Link>}{can("products") && <Link to="/admin/products"><Package size={15} /> Product catalogue <ArrowUpRight size={14} /></Link>}{can("customers") && <Link to="/admin/customers"><UserCheck size={15} /> Review customers <ArrowUpRight size={14} /></Link>}{can("quotations") && <Link to="/admin/quotations/new"><Plus size={15} /> New quotation <ArrowUpRight size={14} /></Link>}</nav>
   </div>;
 }
 function Kpi({ icon: Icon, label, value, note, primary }) { return <div className={`vm-admin-kpi ${primary ? "is-primary" : ""}`}><div className="vm-admin-kpi-top"><span>{label}</span><Icon size={19} /></div><strong>{value}</strong><small>{note}</small></div>; }

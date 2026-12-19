@@ -1,3 +1,4 @@
+import BusinessAnalytics from "./BusinessAnalytics";
 import React, { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiError, mediaUrl } from "@/lib/api";
@@ -99,9 +100,11 @@ export function AdminReports() {
   if (!data) return <div className="text-slate-400">Loading...</div>;
   return (
     <div>
-      <h1 className="font-heading text-2xl font-bold text-vm-ink mb-6">Reports</h1>
+      <h1 className="font-heading text-2xl font-bold text-vm-ink mb-6">Business analytics</h1>
+      <BusinessAnalytics />
+      <h2 className="mt-8 mb-3 font-bold">All time · Excludes cancellations</h2>
       <div className="grid grid-cols-2 gap-4 max-w-lg mb-8">
-        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5"><p className="text-2xl font-heading font-bold text-vm-ink">{data.total_orders}</p><p className="text-sm text-slate-500">Total Orders</p></div>
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5"><p className="text-2xl font-heading font-bold text-vm-ink">{data.total_orders}</p><p className="text-sm text-slate-500">Non-cancelled orders</p></div>
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-5"><p className="text-2xl font-heading font-bold text-vm-green">₹{(data.total_value || 0).toLocaleString("en-IN")}</p><p className="text-sm text-slate-500">Sales Value (internal)</p></div>
       </div>
       <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 max-w-lg">
