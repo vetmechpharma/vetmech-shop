@@ -191,6 +191,7 @@ function ShopVisit() {
   const {pathname, search} = useVisitLocation();
   useVisitEffect(() => {
     if (pathname.startsWith("/admin") || navigator.doNotTrack === "1" || navigator.globalPrivacyControl || process.env.REACT_APP_DEMO_MODE === "true") return;
+    try { if (localStorage.getItem("vm_no_analytics")) return; } catch { return; }
     const period = new Date(Date.now()+19800000).toISOString().slice(0,7);
     const params = new URLSearchParams(search);
     const tag = params.get("utm_source") === "whatsapp" ? params.get("utm_campaign") || "" : "";

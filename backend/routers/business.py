@@ -43,22 +43,29 @@ async def visit(body: Visit, request: Request, response: Response):
     now = datetime.now(IST)
     month = now.strftime("%Y-%m")
     key = visitor(request, month)
-    if not key:
-        bucket = int(now.timestamp()) // 60
-        ip = request.client.host if request.client else ""
-        limit = await db.public_chat_limits.find_one_and_update(
-            {"_id": hashlib.sha256(f"visit:{bucket}:{ip}".encode()).hexdigest()},
-            {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": now + timedelta(minutes=3)}},
-            upsert=True, return_document=True)
-        if limit["count"] > 300:
-            raise HTTPException(429, "Visitor limit")
-        token = secrets.token_hex(16)
-        key = hashlib.sha256((month + token).encode()).hexdigest()
-        end = (start(month) + timedelta(days=32)).replace(day=1)
-        response.set_cookie("vm_month", token, max_age=max(1, int((end-now).total_seconds())),
-                            secure=True, httponly=True, samesite="lax", path="/api")
+    if key and await db.shop_visits.find_one({"_id": key}, {"_id": 1}):
+        return {}
+    bucket = int(now.timestamp()) // 60
+    ip = request.client.host if request.client else ""
+    limit = await db.public_chat_limits.find_one_and_update(
+        {"_id": hashlib.sha256(f"visit:{bucket}:{ip}".encode()).hexdigest()},
+        {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": now + timedelta(minutes=3)}},
+        upsert=True, return_document=True)
+    if limit["count"] > 300:
+        raise HTTPException(429, "Visitor limit")
+    token = secrets.token_hex(16)
+    key = hashlib.sha256((month + token).encode()).hexdigest()
+    end = (start(month) + timedelta(days=32)).replace(day=1)
+    response.set_cookie("vm_month", token, max_age=max(1, int((end-now).total_seconds())),
+                        secure=True, httponly=True, samesite="lax", path="/api")
     await db.shop_visits.update_one({"_id": key}, {"$setOnInsert": {
         "month": month, "expires_at": now + timedelta(days=400), "campaign": body.campaign}}, upsert=True)
+    return {}
+
+
+@router.delete("/shop/visit")
+async def stop_tracking(response: Response):
+    response.delete_cookie("vm_month", path="/api", secure=True, httponly=True, samesite="lax")
     return {}
 
 
@@ -175,7 +182,6 @@ async def business(month: str, admin=Depends(require_module("reports"))):
         "registrations": await db.customers.count_documents(window),
         "chats": await db.enquiries.count_documents({**window, "source": "whatsapp_chat"}),
         "target": target.get("paise", 0)/100, "can_edit": root,
-        "tracking": bool(visits),
         "visitors": len(visits), "converted": len(conversions),
         "campaigns": [{"name": c, "visits": n, "converted": converted[c]} for c, n in clicks.most_common()]
     }

@@ -23,7 +23,30 @@ export default function CmsPage({ slug }) {
       </section>
       <div className="vm-container py-12 max-w-4xl">
         <div className="prose-vm text-slate-600 leading-relaxed whitespace-pre-line">{page.content}</div>
+        {slug === "privacy" && <VisitorPreference />}
       </div>
     </div>
   );
+}
+
+function VisitorPreference() {
+  const [disabled, setDisabled] = React.useState(()=>Boolean(localStorage.getItem("vm_no_analytics")));
+  const [error, setError] = React.useState(false);
+  async function change() {
+    setError(false);
+    try {
+      if (disabled) localStorage.removeItem("vm_no_analytics");
+      else {
+        localStorage.setItem("vm_no_analytics","1");
+        await api.delete("/shop/visit");
+      }
+      setDisabled(!disabled);
+    } catch { setError(true); }
+  }
+  return <section className="mt-8 border-t pt-5 text-slate-700">
+    <h2 className="font-bold">Shop analytics</h2>
+    <p className="my-3">A first-party cookie expires at the end of the month. It lets us count browsers and link orders to the first visit and its WhatsApp campaign code that month. We keep visit records for up to 400 days. A monthly reference remains with the order. We respect Do Not Track and Global Privacy Control.</p>
+    <button type="button" onClick={change} className="underline">{disabled ? "Allow analytics on this browser" : "Turn off analytics on this browser"}</button>
+    {error && <p role="alert">Unable to change the cookie. Check your browser settings and retry.</p>}
+  </section>;
 }

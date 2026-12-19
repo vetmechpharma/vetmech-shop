@@ -44,9 +44,20 @@ async function checkForm() {
 let direct=false, submitted=false;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,"http://localhost").pathname;
+  if(url==="/admin/reports"){
+    res.setHeader("Content-Type","text/html");
+    res.setHeader("Content-Security-Policy","default-src 'self' 'unsafe-inline' data: blob:");
+    res.end(fs.readFileSync(path.join(dist,"index.html"),"utf8").replace("<head>",'<head><script>localStorage.setItem("vm_admin_token","fixture")</script>'));return;
+  }
   if(url.startsWith("/api/")){
     let raw="";req.on("data",b=>raw+=b);req.on("end",()=>{
       const replies={"/api/auth/registration-policy":{allow_without_otp:direct},"/api/auth/otp/request":{sent:true,message:"Test"},"/api/auth/otp/verify":{mobile:"9876543210",verification_token:"fixture"},"/api/auth/register":{registered:true,status:"pending",message:"Test"}};
+      replies["/api/auth/admin/me"]={name:"Fixture",role:"super_admin",permissions:["*"]};
+      replies["/api/admin/reports/summary"]={total_orders:1,total_value:240,most_reordered:[]};
+      if(url.startsWith("/api/admin/reports/business/")) replies[url]={
+        sales:240,orders:1,cancelled:0,buyers:1,repeat:0,free:0,registrations:1,chats:1,visitors:2,converted:1,
+        pending:1,outstanding:100,target:480,can_edit:true,trend:Array.from({length:6},(_,i)=>({month:"2026-0"+(i+1),sales:240})),
+        groups:{Products:[{name:"FixturePack",qty:2,orders:1,sales:240}]},campaigns:[{name:"WinterCampaign",visits:2,converted:1}]};
       if(url==="/api/auth/register"){const body=JSON.parse(raw);submitted=body.district==="Tiruppur"&&body.state==="Tamil Nadu"&&body.address==="12 Sample Street"&&body.email==="sample@example.com"&&body.whatsapp==="9876543210"&&body.pincode==="641601"&&body.registration_mode===(direct?"password":"otp")&&(direct?!body.verification_token:body.verification_token==="fixture");}
       res.setHeader("Content-Type","application/json");res.end(JSON.stringify(replies[url]||{items:[]}));
     });return;
@@ -68,6 +79,11 @@ server.listen(0,"127.0.0.1",async()=>{
       const result=stdout.match(/data-result="([^"]*)"/)?.[1];
       console.log("Signup",width,mode?"password":"OTP",result,submitted);
       if(result!=="pass"||!submitted)throw Error("Signup check failed");
+    }
+    for(const width of [390,1366]){
+      const {stdout}=await chrome("google-chrome",["--headless","--disable-gpu","--no-sandbox","--disable-background-networking","--window-size="+width+",850","--virtual-time-budget=12000","--dump-dom","http://127.0.0.1:"+server.address().port+"/admin/reports"],{timeout:35000,maxBuffer:5000000});
+      for(const label of ["FixturePack","WinterCampaign","50.0%","Save target","Export CSV"])if(!stdout.includes(label))throw Error("Analytics missing "+label+" "+width+" "+stdout.replace(/<[^>]+>/g," ").trim().slice(-200));
+      console.log("Analytics",width,"pass");
     }
   }catch(e){console.error(e.message.slice(0,350));process.exitCode=1;}finally{server.close();}
 });
