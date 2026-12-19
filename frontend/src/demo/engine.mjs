@@ -1,3 +1,4 @@
+import {pickBestOffer} from "../lib/slabOffers.mjs";
 import { categoryParentIds } from "../lib/productCategories.mjs";
 import {ensureDemoTaxonomy,validateDemoAssignments,demoProductPairs} from "./speciesTaxonomy.mjs";
 import { addEnvelopeSamples } from "./envelopeSamples.mjs";
@@ -17,7 +18,6 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const money = value => Math.round(Number(value || 0) * 100) / 100;
 const today = () => new Date().toISOString();
 const uid = prefix => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const gcd = (a, b) => b ? gcd(b, a % b) : a;
 const CATEGORIES = ["doctor", "agency", "medical_shop", "distributor", "farm", "other"];
 const search = (rows, query) => !query ? rows : rows.filter(row => JSON.stringify(row).toLowerCase().includes(String(query).toLowerCase()));
 const pages = (rows, params = {}) => {
@@ -83,22 +83,9 @@ export function createDemoEngine(storage) {
     const rate = baseRate(variant, customer, qty);
     let price = rate.rate, free = 0, label = null, net = price, chosen = null;
     const offers = rate.offer ? [{ id: "custom", active: true, ...rate.offer }] : offerList({ ...variant, product_id: product.id }, customer);
-    for (const s of offers) {
-      if (s.max_quantity && qty > s.max_quantity) continue;
-      let candidate = rate.rate, extra = 0, candidateLabel;
-      if (["case_price", "special_price"].includes(s.scheme_type)) {
-        if (qty < (Number(s.min_quantity || s.buy_quantity) || 1) || s.special_price == null) continue;
-        candidate = Number(s.special_price); candidateLabel = s.name;
-      } else {
-        const buy = Number(s.buy_quantity), bonus = Number(s.free_quantity);
-        if (!buy || !bonus) continue;
-        const divisor = gcd(buy, bonus), b = buy / divisor, f = bonus / divisor;
-        extra = Math.floor(qty / b) * f;
-        candidateLabel = `${b}+${f}`;
-      }
-      const candidateNet = candidate * qty / (qty + extra);
-      if (candidate != null && (net == null || candidateNet < net)) { price = candidate; free = extra; net = candidateNet; label = candidateLabel; chosen = s.id; }
-    }
+    const match = pickBestOffer(offers.map(s => ({...s,type:s.type || s.scheme_type,buy:s.buy ?? s.buy_quantity,
+      free:s.free ?? s.free_quantity,min:s.min ?? s.min_quantity,max:s.max ?? s.max_quantity})),qty,rate.rate);
+    if (match) { price=match.unit; free=match.free; net=match.eff; label=match.label; chosen=match.id; }
     if (manual && item.unit_price != null) { price = Number(item.unit_price); free = Number(item.free_qty || 0); net = price * qty / (qty + free); label = item.scheme_label || null; }
     if (price == null) throw new DemoError(400, "A rate has not been assigned for this product. Please contact VETMECH before ordering.");
     return { product_id: product.id, product_name: product.name, brand_name: product.brand_name, image: product.image, slug: product.slug, variant_id: variant.id, pack_size: variant.pack_size, unit: variant.unit, units_per_case: variant.units_per_case, sku: variant.sku, mrp: variant.mrp, selling_price: price, unit_price: money(price), net_rate: money(net), price_source: rate.source, offer_source: "demo", gst_percent: variant.gst_percent, gst_inclusive: variant.gst_inclusive, stock_status: product.badges?.out_of_stock ? "out_of_stock" : variant.stock_status, qty, free_qty: free, dispatch_qty: qty + free, scheme_id: chosen, scheme_label: label, out_of_stock: !!item.out_of_stock };

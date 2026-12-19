@@ -21,47 +21,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Skeleton } from "@/components/ui/skeleton";
 import { ShoppingCart, Minus, Plus, Check, MessageCircle, Lock, Tag } from "lucide-react";
 
-function gcdN(a, b) { return b ? gcdN(b, a % b) : a; }
-function simplifyRatio(b, f) { if (b > 0 && f > 0) { const g = gcdN(b, f); if (g > 1) return [b / g, f / g]; } return [b, f]; }
-function pickBestOffer(schemes, qty, baseRate) {
-  let best = null;
-  for (const s of schemes || []) {
-    if (s.max && qty > s.max) continue;
-    if (s.type === "special_price" || s.type === "case_price") {
-      const minq = s.min || 0;
-      if (s.special_price == null || qty < (minq || 1)) continue;
-      const eff = s.special_price;
-      if (!best || eff < best.eff) best = { id: s.id, kind: "price", label: s.name || `${minq} @ ₹${s.special_price}`, free: 0, unit: s.special_price, eff };
-    } else if (s.buy && s.free) {
-      const [sb, sf] = simplifyRatio(s.buy, s.free);
-      if (qty < sb) continue;
-      const free = Math.floor(qty / sb) * sf;
-      if (free <= 0) continue;
-      const eff = baseRate != null ? (baseRate * qty) / (qty + free) : -free;
-      if (!best || eff < best.eff) best = { id: s.id, kind: "free", label: `${sb}+${sf}`, free, unit: baseRate, eff, buy: sb, freePer: sf };
-    }
-  }
-  return best;
-}
-function computeUpsellFE(schemes, qty, currentFree, baseRate, currentNet) {
-  let best = null;
-  for (const s of schemes || []) {
-    if (!(s.type === "free_qty" || !s.type) || !s.buy || !s.free) continue;
-    const [sb, sf] = simplifyRatio(s.buy, s.free);
-    const thr = (Math.floor(qty / sb) + 1) * sb;
-    if (s.max && thr > s.max) continue;
-    const freeAt = (thr / sb) * sf;
-    if (freeAt <= currentFree) continue;
-    // Only nudge when reaching the higher tier strictly improves the net rate.
-    if (baseRate != null && currentNet != null) {
-      const targetNet = Math.round((baseRate * thr / (thr + freeAt)) * 100) / 100;
-      if (targetNet >= currentNet) continue;
-    }
-    const add = thr - qty;
-    if (!best || add < best.add) best = { add, target: thr, free: freeAt, label: `${sb}+${sf}` };
-  }
-  return best;
-}
+import {pickBestOffer, computeUpsellFE} from "@/lib/slabOffers.mjs";
 
 export default function ProductDetail() {
   const { accountLink, registerLink } = useCustomerAuthLinks();
@@ -187,13 +147,13 @@ export default function ProductDetail() {
               {schemes.map((sc) => {
                 const applied = bestOffer && bestOffer.id === sc.id;
                 const isPrice = sc.type === "special_price" || sc.type === "case_price";
-                const [sb, sf] = isPrice ? [0, 0] : simplifyRatio(sc.buy, sc.free);
+                const [sb, sf] = isPrice ? [0, 0] : [sc.buy, sc.free];
                 return (
                   <div key={sc.id} data-testid={`offer-${sc.id}`} className={`rounded-lg p-2.5 text-sm flex items-center gap-2 border ${applied ? "bg-vm-green/10 border-vm-green text-vm-green" : "bg-vm-bg border-[#E2E8F0] text-slate-600"}`}>
                     {applied ? <Check className="w-4 h-4 flex-shrink-0 text-vm-green" /> : <span className="w-3.5 h-3.5 flex-shrink-0 rounded-full border border-slate-300 inline-block" />}
                     <span className="flex-1">
                       {isPrice
-                        ? <>{sc.name || "Offer"}: buy <strong>{sc.min}</strong>+ at <strong>₹{sc.special_price}</strong> each</>
+                        ? <>{sc.name || "Offer"}: buy <strong>{sc.min || sc.buy || 1}</strong>+ at <strong>₹{sc.special_price}</strong> each</>
                         : <>{sc.name || "Offer"}: <strong>{sb}+{sf}</strong> — buy {sb}, get {sf} free</>}
                     </span>
                     {applied && <span className="text-[11px] font-semibold bg-vm-green text-white px-1.5 py-0.5 rounded flex-shrink-0">Applied</span>}
@@ -239,7 +199,7 @@ export default function ProductDetail() {
           )}
           {upsell && (
             <div className="mt-2 flex items-center gap-2 text-sm text-vm-green bg-vm-bg border border-vm-green/20 rounded-md px-3 py-2" data-testid="product-upsell">
-              <Plus className="w-3.5 h-3.5" /> Add <b>{upsell.add}</b> more to reach {upsell.target} and get <b>{upsell.free} free</b> ({upsell.label})
+              <Plus className="w-3.5 h-3.5" /> Add <b>{upsell.add}</b> more to reach {upsell.target} {upsell.direct ? <b>at ₹{upsell.unit} per unit</b> : <>and get <b>{upsell.free} free</b> ({upsell.label})</>}
               <button onClick={() => setQty(upsell.target)} className="ml-auto text-xs font-semibold underline" data-testid="product-upsell-apply">Apply</button>
             </div>
           )}

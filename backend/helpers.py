@@ -67,52 +67,47 @@ def _simplify(buy, free):
     return buy, free
 
 
+def offer_minimum(s):
+    if s.get("scheme_type") in ("special_price", "case_price"):
+        return int(s.get("min_quantity") or s.get("buy_quantity") or 1)
+    return max(int(s.get("buy_quantity") or 0), int(s.get("min_quantity") or 0))
+
+
 def compute_scheme(qty, schemes, base_rate=None):
-    """
-    Pick the SINGLE best offer for the ordered qty by LOWEST net effective per-unit rate.
-    - Free-qty offers are simplified to their lowest-terms ratio and applied proportionally.
-    - Price/case offers apply their special price when qty >= min.
-    - Never stacks: exactly one offer wins (the cheapest effective rate).
-    Returns: {scheme_id, scheme_name, scheme_label, free_qty, special_price, net_rate, buy, free_per}
-    """
+    """Direct rates override free goods. Use only the highest unlocked tier."""
     result = {"scheme_id": None, "scheme_name": None, "scheme_label": None,
               "free_qty": 0, "special_price": None, "net_rate": base_rate,
               "buy": None, "free_per": None}
-    best_eff = None
+    best = None
     for s in schemes:
-        stype = s.get("scheme_type")
-        max_q = s.get("max_quantity") or 0
-        if max_q and qty > max_q:
+        minimum = offer_minimum(s)
+        maximum = int(s.get("max_quantity") or 0)
+        if qty < minimum or (maximum and qty > maximum):
             continue
-        if stype in ("special_price", "case_price"):
+        price = s.get("scheme_type") in ("special_price", "case_price")
+        if price:
             sp = s.get("special_price")
-            min_q = s.get("min_quantity") or s.get("buy_quantity") or 1
-            if sp is None or qty < min_q:
+            if sp is None:
                 continue
-            eff = float(sp)
-            cand = {"scheme_id": s["id"], "scheme_name": s.get("name"),
-                    "scheme_label": s.get("name") or f"{min_q} @ ₹{sp}",
-                    "free_qty": 0, "special_price": sp, "net_rate": round(eff, 2),
-                    "buy": None, "free_per": None}
+            buy = bonus = None
+            free = 0
+            label = s.get("name") or f"{minimum} @ ₹{sp}"
+            net = float(sp)
         else:
-            buy = s.get("buy_quantity") or 0
-            free_per = s.get("free_quantity") or 0
-            if buy <= 0 or free_per <= 0:
+            buy, bonus = int(s.get("buy_quantity") or 0), int(s.get("free_quantity") or 0)
+            if buy <= 0 or bonus <= 0:
                 continue
-            sb, sf = _simplify(buy, free_per)
-            if qty < sb:
-                continue
-            free = (qty // sb) * sf
-            if free <= 0:
-                continue
-            eff = (base_rate * qty / (qty + free)) if base_rate is not None else -free
-            net = round(base_rate * qty / (qty + free), 2) if base_rate is not None else None
-            cand = {"scheme_id": s["id"], "scheme_name": s.get("name"),
-                    "scheme_label": f"{sb}+{sf}", "free_qty": free, "special_price": None,
-                    "net_rate": net, "buy": sb, "free_per": sf}
-        if best_eff is None or eff < best_eff:
-            best_eff = eff
-            result = cand
+            sp = None
+            free = qty * bonus // buy
+            label = f"{buy}+{bonus}"
+            net = base_rate * qty / (qty + free) if base_rate is not None else None
+        rank = (price, minimum, -net if price else free)
+        if best is None or rank > best:
+            best = rank
+            result = {"scheme_id": s.get("id"), "scheme_name": s.get("name"),
+                      "scheme_label": label, "free_qty": free, "special_price": sp,
+                      "net_rate": round(net, 2) if net is not None else None,
+                      "buy": buy, "free_per": bonus}
     return result
 
 

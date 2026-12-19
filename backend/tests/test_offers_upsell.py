@@ -107,16 +107,14 @@ class TestBestOfferMaxFree:
         assert len(items) == 1
         return items[0]
 
-    def test_qty_60_picks_offer_with_most_free_units(self):
-        # 10+3 -> 18, 60+22 -> 22, 10+5 -> 30. Max = 30 (via 10+5)
+    def test_qty_60_uses_highest_threshold(self):
         line = self._calc(60)
-        assert line["free_qty"] == 30, f"Expected 30 free, got {line['free_qty']} (label={line['scheme_label']})"
-        assert line["scheme_label"] == "10+5"
+        assert line["free_qty"] == 22
+        assert line["scheme_label"] == "60+22"
 
-    def test_qty_22_no_60_tier_uses_best_of_10(self):
-        # 22 // 10 = 2. 10+3 -> 6, 10+5 -> 10. Max = 10.
+    def test_qty_22_proportional(self):
         line = self._calc(22)
-        assert line["free_qty"] == 10
+        assert line["free_qty"] == 11
         assert line["scheme_label"] == "10+5"
 
     def test_qty_below_all_tiers_zero_free(self):
@@ -180,12 +178,8 @@ class TestUpsell:
                           json={"items": [{"variant_id": VARIANT_ID, "qty": 22}]}, timeout=15)
         line = r.json()["items"][0]
         up = line.get("upsell")
-        assert up is not None, "Expected upsell nudge at qty=22 (short of 30 for 10+5)"
-        # main-agent verified: 'Add 8 more to reach 30 and get 15 free (10+5)'
-        assert up["add"] == 8
-        assert up["target_qty"] == 30
-        assert up["free_qty"] == 15
-        assert "10+5" in up["label"]
+        # 60+22 would worsen the net rate compared with 22+11.
+        assert up is None
 
     def test_no_upsell_when_at_tier(self):
         r = requests.post(f"{API}/cart/calculate",

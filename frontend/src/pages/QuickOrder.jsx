@@ -16,7 +16,7 @@ const desktopColumns = "lg:grid-cols-[minmax(0,1.2fr)_auto_minmax(0,1fr)_auto]";
 
 function OfferChip({ o }) {
   const isPrice = o.type === "special_price" || o.type === "case_price";
-  const label = isPrice ? `${o.min || 1}+ @ ₹${o.special_price}` : `Buy ${o.buy} + ${o.free} free`;
+  const label = isPrice ? `${o.min || o.buy || 1}+ @ ₹${o.special_price}` : `Buy ${o.buy} + ${o.free} free`;
   const cls = isPrice ? "text-orange-700 bg-orange-100 border-orange-200" : "text-green-700 bg-green-100 border-green-200";
   return <span className={`inline-block max-w-full break-words text-xs font-semibold px-2 py-0.5 rounded-full border ${cls}`}>{label}</span>;
 }

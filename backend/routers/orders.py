@@ -494,8 +494,8 @@ async def build_priced_lines(items, customer):
             scheme_label = None
             if offer and offer.get("buy_quantity") and offer.get("free_quantity"):
                 b, f = int(offer["buy_quantity"]), int(offer["free_quantity"])
-                free_qty = (qty // b) * f if b > 0 else free_qty
-                scheme_label = f"{b}+{f}"
+                free_qty = qty * f // b if qty >= b > 0 and f > 0 else 0
+                scheme_label = f"{b}+{f}" if free_qty else None
                 customer_offer = {"scheme_type": "free_qty", "buy_quantity": b, "free_quantity": f, "name": scheme_label}
             elif offer and offer.get("special_price"):
                 unit_price = float(offer["special_price"])

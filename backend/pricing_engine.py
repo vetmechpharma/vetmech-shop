@@ -4,7 +4,7 @@ Priority (rate): customer-specific (manual / last_confirmed) -> category -> lega
 Priority (offer): customer-specific offer -> category offer -> public offer (no auto-stacking)
 Security: only the applicable price for the given customer is ever computed here.
 """
-from helpers import applicable_schemes, compute_scheme, _simplify
+from helpers import applicable_schemes, compute_scheme, offer_minimum
 from fastapi import HTTPException
 
 
@@ -43,7 +43,7 @@ def pick_offer_schemes(schemes, category):
 def scheme_desc(s):
     return {"id": s.get("id"), "name": s.get("name"), "type": s.get("scheme_type"),
             "buy": s.get("buy_quantity"), "free": s.get("free_quantity"),
-            "special_price": s.get("special_price"), "min": s.get("min_quantity")}
+            "special_price": s.get("special_price"), "min": s.get("min_quantity"), "max": s.get("max_quantity")}
 
 
 async def resolve_pricing(db, product, variant, customer, settings=None, qty=None):
@@ -94,39 +94,25 @@ async def resolve_pricing(db, product, variant, customer, settings=None, qty=Non
 
 
 def compute_upsell(qty, offer_schemes, current_free, base_rate=None, current_net=None):
-    """Smallest add that reaches a higher free-qty tier AND strictly improves the net rate.
-
-    A nudge is only surfaced when reaching the higher tier genuinely lowers the
-    per-unit net rate; buying more for the same effective rate is never suggested.
-    """
-    best = None
-    for s in offer_schemes:
-        if s.get("scheme_type") not in (None, "free_qty"):
+    """Suggest the next configured threshold using the same calculation as checkout."""
+    for target in sorted({offer_minimum(s) for s in offer_schemes}):
+        if target <= qty:
             continue
-        b = s.get("buy_quantity") or 0
-        f = s.get("free_quantity") or 0
-        if b <= 0 or f <= 0:
+        sc = compute_scheme(target, offer_schemes, base_rate)
+        if sc["scheme_label"] is None:
             continue
-        sb, sf = _simplify(b, f)
-        thr = ((qty // sb) + 1) * sb
-        maxq = s.get("max_quantity") or 0
-        if maxq and thr > maxq:
+        if current_net is not None and sc["net_rate"] is not None and sc["net_rate"] >= current_net:
             continue
-        free_at = (thr // sb) * sf
-        if free_at > current_free:
-            # Only nudge when the target quantity yields a strictly better net rate.
-            if base_rate is not None and current_net is not None:
-                target_net = round(base_rate * thr / (thr + free_at), 2)
-                if target_net >= current_net:
-                    continue
-            add = thr - qty
-            cand = {"add": add, "target_qty": thr, "free_qty": free_at, "label": f"{sb}+{sf}"}
-            if best is None or add < best["add"] or (add == best["add"] and free_at > best["free_qty"]):
-                best = cand
-    if best:
-        best["message"] = (f"Add {best['add']} more to reach {best['target_qty']} "
-                           f"and get {best['free_qty']} free ({best['label']})")
-    return best
+        add = target - qty
+        if sc["special_price"] is not None:
+            message = f"Add {add} more to reach {target} at ₹{sc['special_price']:g} per unit"
+        elif sc["free_qty"] > current_free:
+            message = f"Add {add} more to reach {target} and get {sc['free_qty']} free ({sc['scheme_label']})"
+        else:
+            continue
+        return {"add": add, "target_qty": target, "free_qty": sc["free_qty"],
+                "label": sc["scheme_label"], "message": message}
+    return None
 
 
 async def price_line(db, product, variant, qty, customer, settings=None):
