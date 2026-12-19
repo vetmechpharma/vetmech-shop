@@ -166,6 +166,10 @@ export function createDemoEngine(storage) {
       if (!body.name?.trim()) throw new DemoError(400, "Please enter your name");
       if (!CATEGORIES.includes(body.category || "other")) throw new DemoError(400, "Choose a valid customer category");
       if (["doctor", "agency", "medical_shop", "distributor"].includes(body.category) && !body.license_number?.trim()) throw new DemoError(400, "License Number is required for your selected category");
+      if (!/^[0-9]{10}$/.test(body.whatsapp || "") || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email || "") ||
+          !body.address?.trim() || !body.state?.trim() || !body.district?.trim() || !/^[1-9][0-9]{5}$/.test(body.pincode || "")) {
+        throw new DemoError(422, "Enter your WhatsApp number, email, address, state, district and PIN code.");
+      }
       const mode = body.registration_mode ?? "otp", direct = mode === "password";
       if (!["otp", "password"].includes(mode)) throw new DemoError(422, "Invalid registration mode");
       if (direct && state.settings.pricing_engine.allow_registration_without_otp !== true) throw new DemoError(403, "Registration without OTP is disabled.");

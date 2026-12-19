@@ -5,7 +5,7 @@ from security import create_token, hash_password, verify_password
 
 MOBILE = "9000000011"
 PASSWORD = "Testing@2026"
-BODY = {"name": "Test Doctor", "mobile": MOBILE, "category": "doctor", "license_number": "TEST-001", "password": PASSWORD}
+BODY = {"email":"sample@example.com","whatsapp":"9876543210","address":"12 Sample Street","state":"Tamil Nadu","district":"Tiruppur","pincode":"641601", "name": "Test Doctor", "mobile": MOBILE, "category": "doctor", "license_number": "TEST-001", "password": PASSWORD}
 
 @pytest.fixture(autouse=True)
 def no_notifications(monkeypatch):
@@ -225,3 +225,22 @@ async def test_password_only_signup_is_explicit_admin_controlled_and_pending(cli
     assert verified.json()["status"] == "active"
     assert client.put(settings, json={"allow_registration_without_otp": False}, headers=headers).status_code == 200
     assert client.post("/api/auth/register", json={**direct, "mobile": "9000000013"}).status_code == 403
+
+
+def test_registration_uses_crm_directory():
+    import json
+    from pathlib import Path
+    crm = Path(__file__).resolve().parents[3] / "frontend/src/lib/indiaDistricts.json"
+    assert auth_routes.DISTRICTS == json.loads(crm.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("field,bad", [("whatsapp","123"),("email","not-an-email"),("address","   "),
+    ("state",""),("district","Mumbai"),("pincode","012345")])
+@pytest.mark.parametrize("mode", ["password","otp"])
+def test_required_contact_fields(client,field,bad,mode):
+    body = {**BODY,"registration_mode":mode,"verification_token":"test"}
+    body.pop(field)
+    for payload in (body,{**body,field:bad}):
+        response = client.post("/api/auth/register",json=payload)
+        assert response.status_code == 422
+        assert isinstance(response.json()["detail"],list)

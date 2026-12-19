@@ -77,7 +77,7 @@ async def test_registration_to_order(client, database, monkeypatch):
     await database.settings.insert_one({"id":"pricing_engine","allow_registration_without_otp":True})
     await database.products.insert_one({"id":"prod","name":"Sample","active":True,"variants":[{"id":"v1","pack_size":"100","unit":"ml","mrp":100,"active":True}]})
     details = {"mobile":"9876543210","password":"Testing1234"}
-    reg = client.post("/api/auth/register",json={**details,"registration_mode":"password","name":"Sample","category":"farm"})
+    reg = client.post("/api/auth/register",json={**details,"email":"sample@example.com","whatsapp":"9876543210","address":"12 Sample Street","state":"Tamil Nadu","district":"Tiruppur","pincode":"641601","registration_mode":"password","name":"Sample","category":"farm"})
     assert reg.json()["status"]=="pending"
     login = client.post("/api/auth/login/password",json=details).json()
     h = {"Authorization":"Bearer "+login["token"]}

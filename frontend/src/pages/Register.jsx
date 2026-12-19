@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { api, apiError } from "@/lib/api";
+import StateDistrictFields from "@/components/admin/StateDistrictFields";
 import SEO from "@/components/SEO";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,8 +12,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { CUSTOMER_CATEGORIES, PREFIXES, INDIAN_STATES } from "@/lib/constants";
-import { CheckCircle2, Loader2, ShieldCheck, ChevronDown } from "lucide-react";
+import { CUSTOMER_CATEGORIES, PREFIXES } from "@/lib/constants";
+import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 
 const empty = { prefix: "Dr.", name: "", mobile: "", whatsapp: "", email: "", company_name: "", address: "", pincode: "", district: "", state: "", category: "doctor", license_number: "", password: "" };
 
@@ -75,6 +76,7 @@ export default function Register() {
     if (!direct && !verified) { setError("Verify your mobile number before creating an account"); return; }
     if (!form.name.trim()) return toast.error("Please enter your name");
     if (form.mobile.length !== 10) return toast.error("Enter a valid 10-digit mobile");
+    if (!form.address.trim()) return toast.error("Enter your complete address");
     if (LICENSE_REQUIRED.includes(form.category) && !form.license_number.trim()) return toast.error("License Number is required for your selected category");
     if (passwordError(form.password)) { setError(passwordError(form.password)); return; }
     if (form.password !== confirmPassword) { setError("Passwords do not match"); return; }
@@ -143,30 +145,24 @@ export default function Register() {
               <Select value={form.category} onValueChange={(v) => set("category", v)}><SelectTrigger className="mt-1 h-12 text-base" data-testid="reg-category"><SelectValue /></SelectTrigger>
                 <SelectContent>{CUSTOMER_CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select>
             </div>
+            <div><Label htmlFor="reg-company">Company name (optional)</Label><Input id="reg-company" autoComplete="organization" value={form.company_name} onChange={e=>set("company_name",e.target.value)} className="mt-1 h-12 text-base" data-testid="reg-company" /></div>
             {LICENSE_REQUIRED.includes(form.category) && (
               <div className="sm:col-span-2"><Label htmlFor="reg-license">License Number *</Label><Input id="reg-license" required value={form.license_number} onChange={(e) => set("license_number", e.target.value)} className="mt-1 h-12 text-base" placeholder="Drug / Trade license number" data-testid="reg-license" /></div>
             )}
+            <div><Label htmlFor="reg-whatsapp">WhatsApp number *</Label>
+              <Input id="reg-whatsapp" data-testid="reg-whatsapp" type="tel" autoComplete="tel-national" inputMode="numeric" required pattern="[0-9]{10}" placeholder="10-digit WhatsApp number" value={form.whatsapp}
+                onChange={e=>set("whatsapp",e.target.value.replace(/\D/g,"").replace(/^91(?=\d{10}$)/,"").slice(0,10))} className="mt-1 h-12 text-base" />
+            </div>
+            <div><Label htmlFor="reg-email">Email address *</Label><Input id="reg-email" data-testid="reg-email" type="email" autoComplete="email" required pattern=".+@.+\..+" value={form.email} onChange={e=>set("email",e.target.value)} className="mt-1 h-12 text-base" /></div>
+            <div className="sm:col-span-2"><Label htmlFor="reg-address">Full address *</Label><Textarea id="reg-address" data-testid="reg-address" autoComplete="street-address" required value={form.address} onChange={e=>set("address",e.target.value)} placeholder="Door number, street and locality" className="mt-1 min-h-[80px] text-base" /></div>
+            <StateDistrictFields idPrefix="reg" required allowManual={false} state={form.state} district={form.district}
+              onChange={(state,district)=>setForm(prev=>({...prev,state,district}))} />
+            <div className="sm:col-span-2"><Label htmlFor="reg-pincode">PIN code *</Label><Input id="reg-pincode" data-testid="reg-pincode" autoComplete="postal-code" inputMode="numeric" required maxLength={6} pattern="[1-9][0-9]{5}" placeholder="6-digit PIN code" value={form.pincode} onChange={e=>set("pincode",e.target.value.replace(/\D/g,""))} className="mt-1 h-12 text-base" /></div>
             <div className="space-y-2"><Label htmlFor="reg-password">Password *</Label><PasswordInput id="reg-password" required minLength={8} className="h-12 text-base" autoComplete="new-password" value={form.password} onChange={(e) => set("password", e.target.value)} placeholder="At least 8 characters" data-testid="reg-password" />
               <p className="text-sm text-slate-500">Use at least 8 characters. You will sign in with this password.</p></div>
             <div className="space-y-2"><Label htmlFor="reg-password-confirm">Confirm password *</Label><PasswordInput id="reg-password-confirm" label="confirmation password" required autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Enter your password again" data-testid="reg-password-confirm" /></div>
           </div>
 
-          <details onInvalid={(event) => { event.currentTarget.open = true; }} className="mt-5 border border-slate-200 rounded-xl p-4">
-            <summary className="cursor-pointer font-semibold text-vm-ink flex items-center justify-between">Contact &amp; business details (optional) <ChevronDown className="w-4 h-4" /></summary>
-            <div className="mt-4 grid sm:grid-cols-2 gap-4">
-            <div><Label>WhatsApp Number</Label><Input value={form.whatsapp} onChange={(e) => set("whatsapp", e.target.value.replace(/\D/g, ""))} maxLength={10} className="mt-1 h-12 text-base" placeholder="Same as mobile if blank" data-testid="reg-whatsapp" /></div>
-            <div><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} className="mt-1 h-12 text-base" data-testid="reg-email" /></div>
-            <div><Label>Company Name</Label><Input value={form.company_name} onChange={(e) => set("company_name", e.target.value)} className="mt-1 h-12 text-base" data-testid="reg-company" /></div>
-            <div className="sm:col-span-2"><Label>Address</Label><Textarea value={form.address} onChange={(e) => set("address", e.target.value)} className="mt-1 min-h-[72px] text-base" data-testid="reg-address" /></div>
-            <div><Label>Pincode</Label><Input value={form.pincode} onChange={(e) => set("pincode", e.target.value.replace(/\D/g, ""))} maxLength={6} className="mt-1 h-12 text-base" data-testid="reg-pincode" /></div>
-            <div><Label>District</Label><Input value={form.district} onChange={(e) => set("district", e.target.value)} className="mt-1 h-12 text-base" data-testid="reg-district" /></div>
-            <div>
-              <Label>State</Label>
-              <Select value={form.state} onValueChange={(v) => set("state", v)}><SelectTrigger className="mt-1 h-12 text-base" data-testid="reg-state"><SelectValue placeholder="Select state" /></SelectTrigger>
-                <SelectContent>{INDIAN_STATES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select>
-            </div>
-            </div>
-          </details>
           {error && <p role="alert" className="text-sm text-red-700 bg-red-50 p-3 rounded-md mt-4">{error}</p>}
           <Button type="submit" className="mt-6 w-full h-12 text-base font-semibold bg-red-700 hover:bg-red-800" disabled={loading || otpLoading || (!direct && !verified)} data-testid="reg-submit">
             {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Create Account

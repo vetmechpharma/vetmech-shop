@@ -7,7 +7,7 @@ const setup = () => {
   const engine = createDemoEngine(storage);
   return (path, body = {}, token = "", method = "POST") => engine.handle({ method, path, body, token });
 };
-const details = { name: "Sample Signup", mobile: "0000000011", password: "Signup@2026", category: "doctor", license_number: "SAMPLE-ONLY" };
+const details = { "email":"sample@example.com","whatsapp":"9876543210","address":"12 Sample Street","state":"Tamil Nadu","district":"Tiruppur","pincode":"641601", name: "Sample Signup", mobile: "0000000011", password: "Signup@2026", category: "doctor", license_number: "SAMPLE-ONLY" };
 async function verify(call, mobile = details.mobile) {
   await call("/auth/otp/request", { mobile });
   return (await call("/auth/otp/verify", { mobile, otp: "123456" })).verification_token;

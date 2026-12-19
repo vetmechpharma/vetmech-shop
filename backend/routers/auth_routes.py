@@ -1,9 +1,11 @@
+import json
+from pathlib import Path
 import logging
 import secrets
 import hashlib
 from datetime import datetime, timezone, timedelta
 from fastapi import BackgroundTasks, APIRouter, HTTPException, Depends, Request
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, Literal
 from pymongo.errors import DuplicateKeyError
 
@@ -43,22 +45,40 @@ class PasswordLogin(BaseModel):
     password: str
 
 
+# Kept in sync with the CRM directory by the registration tests.
+DISTRICTS = json.loads((Path(__file__).resolve().parents[1] / "indiaDistricts.json").read_text(encoding="utf-8"))
+
+
 class Register(BaseModel):
     prefix: Optional[str] = "Mr."
     name: str
     mobile: str
-    whatsapp: Optional[str] = None
-    email: Optional[str] = ""
+    whatsapp: str = Field(pattern=r"^[0-9]{10}$")
+    email: EmailStr
     company_name: Optional[str] = ""
-    address: Optional[str] = ""
-    pincode: Optional[str] = ""
-    district: Optional[str] = ""
-    state: Optional[str] = ""
+    address: str = Field(min_length=1, max_length=1000)
+    pincode: str = Field(pattern=r"^[1-9][0-9]{5}$")
+    state: str
+    district: str
     category: Optional[str] = "other"
     license_number: Optional[str] = ""
     password: str
     verification_token: Optional[str] = None
     registration_mode: Literal["otp", "password"] = "otp"
+
+    @field_validator("address")
+    @classmethod
+    def valid_address(cls, value):
+        if not value.strip():
+            raise ValueError("Enter your complete address")
+        return value.strip()
+
+    @field_validator("district")
+    @classmethod
+    def valid_district(cls, value, info):
+        if value not in DISTRICTS.get(info.data.get("state"), []):
+            raise ValueError("Select a district belonging to your state")
+        return value
 
 
 def _admin_public(user):
@@ -192,7 +212,7 @@ async def register(body: Register, background_tasks: BackgroundTasks, request: R
             "name": body.name.strip(),
             "mobile": mobile,
             "normalized_mobile": mobile,
-            "whatsapp": normalize_mobile(body.whatsapp) or mobile,
+            "whatsapp": body.whatsapp,
             "email": (body.email or "").lower().strip(),
             "company_name": body.company_name or "",
             "address": body.address or "",

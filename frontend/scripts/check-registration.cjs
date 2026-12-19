@@ -7,7 +7,7 @@ const dist = path.resolve(process.env.BUILD_PATH || "build");
 async function checkForm() {
   const get = id => document.querySelector('[data-testid="'+id+'"]');
   const wait = async fn => {for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,80));}throw Error(String(fn));};
-  const fill = (id,value) => {const el=get(id);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,value);el.dispatchEvent(new Event("input",{bubbles:true}));};
+  const fill = (id,value) => {const el=get(id);Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,value);el.dispatchEvent(new Event("input",{bubbles:true}));};
   try {
     await wait(()=>get("reg-mobile"));
     fill("reg-mobile","9876543210");
@@ -19,6 +19,21 @@ async function checkForm() {
       await wait(()=>get("reg-mobile-verified"));
     }
     for(const [k,v] of Object.entries({name:"Sample",license:"Sample",password:"SamplePass123","password-confirm":"SamplePass123"}))fill("reg-"+k,v);
+    for (const k of ["whatsapp","email","address","state","district","pincode"]) {
+      const el=get("reg-"+k);
+      if(!el.required || !el.getClientRects().length)throw Error("Required field hidden: "+k);
+    }
+    if(!get("reg-district").disabled) throw Error("District should require a state");
+    const select=(k,v)=>{const el=get("reg-"+k);el.value=v;el.dispatchEvent(new Event("change",{bubbles:true}));};
+    select("state","Tamil Nadu");
+    await wait(()=>!get("reg-district").disabled);
+    select("district","Tiruppur");
+    await wait(()=>get("reg-district").value==="Tiruppur");
+    select("state","Kerala");
+    await wait(()=>!get("reg-district").value);
+    if(Array.from(get("reg-district").options).some(o=>o.value==="Tiruppur")) throw Error("Stale district");
+    select("state","Tamil Nadu");select("district","Tiruppur");
+    for(const [k,v] of Object.entries({whatsapp:"9876543210",email:"sample@example.com",address:"12 Sample Street",pincode:"641601"}))fill("reg-"+k,v);
     await wait(()=>!get("reg-submit").disabled);
     if(document.documentElement.scrollWidth>innerWidth+2)throw Error("overflow "+document.documentElement.scrollWidth+" vs "+innerWidth);
     get("reg-submit").click();
@@ -32,7 +47,7 @@ const server=http.createServer((req,res)=>{
   if(url.startsWith("/api/")){
     let raw="";req.on("data",b=>raw+=b);req.on("end",()=>{
       const replies={"/api/auth/registration-policy":{allow_without_otp:direct},"/api/auth/otp/request":{sent:true,message:"Test"},"/api/auth/otp/verify":{mobile:"9876543210",verification_token:"fixture"},"/api/auth/register":{registered:true,status:"pending",message:"Test"}};
-      if(url==="/api/auth/register"){const body=JSON.parse(raw);submitted=body.registration_mode===(direct?"password":"otp")&&(direct?!body.verification_token:body.verification_token==="fixture");}
+      if(url==="/api/auth/register"){const body=JSON.parse(raw);submitted=body.district==="Tiruppur"&&body.state==="Tamil Nadu"&&body.address==="12 Sample Street"&&body.email==="sample@example.com"&&body.whatsapp==="9876543210"&&body.pincode==="641601"&&body.registration_mode===(direct?"password":"otp")&&(direct?!body.verification_token:body.verification_token==="fixture");}
       res.setHeader("Content-Type","application/json");res.end(JSON.stringify(replies[url]||{items:[]}));
     });return;
   }
